@@ -125,7 +125,12 @@ PY
   for _ in $(seq 1 30); do curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
   curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8000/health >/dev/null || { echo "API health failed; old configs remain in $BACKUP." >&2; exit 5; }
   ENROLL="$(sed -n 's/^PAI_NODE_ENROLLMENT_TOKEN=//p' "$API_ENV" | head -1)"
-  printf '%s\n' "$ENROLL" | runuser -u pai-agent -- env PAI_API_URL=http://127.0.0.1:8000 PAI_NODE_ID=pi5 PAI_NODE_TOKEN_FILE=/var/lib/pai-agent/node-token bash -c 'IFS= read -r PAI_NODE_ENROLLMENT_TOKEN; export PAI_NODE_ENROLLMENT_TOKEN; exec "$1" -m node_agent.cli --enroll' bash "$PY"
+  printf '%s\n' "$ENROLL" | (
+    cd "$INSTALL"
+    runuser -u pai-agent -- env PAI_API_URL=http://127.0.0.1:8000 PAI_NODE_ID=pi5 \
+      PAI_NODE_TOKEN_FILE=/var/lib/pai-agent/node-token PYTHONPATH="$INSTALL" \
+      bash -c 'IFS= read -r PAI_NODE_ENROLLMENT_TOKEN || exit 1; export PAI_NODE_ENROLLMENT_TOKEN; exec "$1" -m node_agent.cli --enroll' bash "$PY"
+  )
   unset ENROLL
   python3 - "$API_ENV" <<'PY'
 import grp,os,sys,tempfile
@@ -171,6 +176,33 @@ systemctl enable tailscaled.service beeper.service
 systemctl start personal-ai-api.service
 for _ in $(seq 1 30); do curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
 curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8000/health >/dev/null
+# The installer can be safely resumed after a partial fresh-database recovery.
+# In particular, the API and credentials may already exist while node enrollment
+# has not run. Keep the one-time enrollment secret only until successful use.
+ENROLL="$(sed -n 's/^PAI_NODE_ENROLLMENT_TOKEN=//p' "$API_ENV" | head -1)"
+if [[ -n "$ENROLL" ]]; then
+  printf '%s\n' "$ENROLL" | (
+    cd "$INSTALL"
+    runuser -u pai-agent -- env PAI_API_URL=http://127.0.0.1:8000 PAI_NODE_ID=pi5 \
+      PAI_NODE_TOKEN_FILE=/var/lib/pai-agent/node-token PYTHONPATH="$INSTALL" \
+      bash -c 'IFS= read -r PAI_NODE_ENROLLMENT_TOKEN || exit 1; export PAI_NODE_ENROLLMENT_TOKEN; exec "$1" -m node_agent.cli --enroll' bash "$PY"
+  )
+  unset ENROLL
+  python3 - "$API_ENV" <<'PY'
+import grp,os,sys,tempfile
+from pathlib import Path
+p=Path(sys.argv[1]); lines=[x for x in p.read_text().splitlines() if not x.startswith("PAI_NODE_ENROLLMENT_TOKEN=")]
+fd,t=tempfile.mkstemp(prefix=".api.env.",dir=p.parent)
+with os.fdopen(fd,"w") as f: f.write("\n".join(lines)+"\n"); f.flush(); os.fsync(f.fileno())
+os.chown(t,0,grp.getgrnam("pai-api").gr_gid); os.chmod(t,0o640); os.replace(t,p)
+PY
+  systemctl restart personal-ai-api.service
+  for _ in $(seq 1 30); do curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
+  curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8000/health >/dev/null
+elif [[ ! -s /var/lib/pai-agent/node-token ]]; then
+  echo "Node is not enrolled and the one-time enrollment credential is absent; refusing to create or rotate credentials." >&2
+  exit 5
+fi
 systemctl start personal-ai-mcp.service personal-ai-node.service
 systemctl is-active --quiet personal-ai-api.service
 systemctl is-active --quiet personal-ai-mcp.service
