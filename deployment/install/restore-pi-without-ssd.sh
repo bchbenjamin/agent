@@ -224,12 +224,13 @@ systemctl is-enabled --quiet tailscaled.service
 ! runuser -u pai-api -- test -r /etc/personal-ai/mcp.env
 ! runuser -u pai-agent -- test -r "$DB"
 runuser -u pai-api -- env PAI_DB_PATH="$DB" PYTHONPATH="$INSTALL" "$PY" -m personal_ai_api.cli verify-audit >/dev/null
-for endpoint in http://127.0.0.1:8765/mcp "$PUBLIC_MCP"; do
-  code="$(curl --noproxy '*' -sS --max-time 15 -o /dev/null -w '%{http_code}' "$endpoint" 2>/dev/null || true)"
-  [[ "$code" == 401 ]] || { echo "Unauthenticated MCP request was not rejected with 401 (HTTP ${code:-000})." >&2; exit 7; }
-  code="$(curl --noproxy '*' -sS --max-time 15 -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer invalid' "$endpoint" 2>/dev/null || true)"
-  [[ "$code" == 401 ]] || { echo "Invalid MCP bearer was not rejected with 401 (HTTP ${code:-000})." >&2; exit 7; }
-done
+# Type=simple becomes active before Uvicorn has bound its HTTP port.
+# Verify both loopback and public transport with bounded readiness retries.
+python3 "$REPO/deployment/install/verify-mcp-readiness.py" || {
+  echo "MCP transport verification failed. Database and enrollment retained." >&2
+  echo "Inspect local API/MCP status and the failing endpoint above." >&2
+  exit 7
+}
 if ! pgrep -u "$OWNER" -f '/Applications/Beeper-.*AppImage' >/dev/null; then
   if [[ -S "/run/user/$UID_OWNER/wayland-0" && -S "/run/user/$UID_OWNER/bus" ]]; then
     systemctl reset-failed beeper.service || true

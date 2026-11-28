@@ -72,3 +72,25 @@ credentials or records. It never bypasses integrity or audit-chain checks.
 If it still fails, retain the database and WAL/SHM files and investigate
 the reported SQLite error; do not remove sidecars, reset credentials or
 initialize another database merely to make the check pass.
+
+## Resume after successful enrollment and HTTP 000
+
+HTTP 000 is curl's no-response marker, not a server HTTP status. A
+Type=simple service may be active before the MCP port starts listening.
+The recovery script now waits for bounded local and public rejection
+checks, reporting the endpoint and curl exit code. It still fails closed
+on unexpected success or policy denial.
+
+To check the running services without restarting them or changing credentials:
+
+```sh
+python3 deployment/install/verify-mcp-readiness.py
+/opt/personal-ai/.venv/bin/python deployment/install/verify-external-brain-mcp.py \
+  ~/.config/personal-ai/external-brain/chatgpt.token
+/opt/personal-ai/.venv/bin/python deployment/install/verify-external-brain-mcp.py \
+  ~/.config/personal-ai/external-brain/chatgpt.token \
+  https://ai.bchbenjamin.in/_ingress/http/mcp/mcp
+```
+
+The 401 checks alone do not prove authorized execution. Complete the
+remaining recovery acceptance checks before declaring success.
