@@ -154,3 +154,9 @@ old DB path in `PAI_DB_PATH` and start services only after the original source
 is mounted and verified. The migrated copy is retained at
 `/var/lib/pai-api/control-plane.sqlite3`; do not delete either copy during
 rollback.
+
+If the SSD and verified backups are unavailable, use the owner-authorized
+one-run recovery and credential rotation procedure in
+[SSD-less recovery](ssdless-recovery.md). It checks data sources before
+creating a fresh control-plane DB and preserves old credentials in a
+root-only backup.

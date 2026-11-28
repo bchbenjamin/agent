@@ -135,6 +135,7 @@ The script installs API, MCP and node-agent systemd services, a restricted syste
 - [External-brain MCP and client setup](docs/deployment/external-brain-mcp.md)
 - [Client provisioning](deployment/clients/README.md)
 - [Oracle migration: portable core installer, backups, cutover and rollback](docs/deployment/oracle-migration.md)
+- [SSD-less Pi recovery and credential restoration](docs/deployment/ssdless-recovery.md)
 - [Native Termux Redmi inference node](nodes/redmi/README.md)
 
 The current source exposes 13 MCP tools. The owner reported running the Pi

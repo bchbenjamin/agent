@@ -18,11 +18,11 @@ EXPECTED = {
 }
 
 
-async def verify(token: str, url: str = "http://127.0.0.1:8765/mcp") -> None:
-    async with asyncio.timeout(12):
+async def verify(token: str, url: str = "http://127.0.0.1:8765/mcp", timeout: int = 12) -> None:
+    async with asyncio.timeout(timeout + 5):
         async with streamablehttp_client(
-            url, headers={"Authorization": f"Bearer {token}"}, timeout=5,
-            sse_read_timeout=5,
+            url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout,
+            sse_read_timeout=timeout,
             httpx_client_factory=lambda **kw: httpx.AsyncClient(**kw, trust_env=False),
         ) as (read, send, _):
             async with ClientSession(read, send) as session:
@@ -41,10 +41,10 @@ async def verify(token: str, url: str = "http://127.0.0.1:8765/mcp") -> None:
                 print(f"Verified {len(names)} live MCP tools and restricted external-brain identity.")
 
 
-async def wait_for_mcp(token: str) -> None:
+async def wait_for_mcp(token: str, url: str, timeout: int) -> None:
     for attempt in range(3):
         try:
-            await verify(token)
+            await verify(token, url, timeout)
             return
         except Exception as exc:
             if attempt == 2:
@@ -54,12 +54,14 @@ async def wait_for_mcp(token: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: verify-external-brain-mcp.py TOKEN_FILE")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("Usage: verify-external-brain-mcp.py TOKEN_FILE [MCP_URL]")
     path = Path(sys.argv[1])
     if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) != 0o600:
         raise SystemExit("Expected a regular token file with mode 0600")
     token = path.read_text().strip()
     if not token.startswith("pai_external-brain_"):
         raise SystemExit("Unexpected token format")
-    asyncio.run(wait_for_mcp(token))
+    url = sys.argv[2] if len(sys.argv) == 3 else "http://127.0.0.1:8765/mcp"
+    timeout = 90 if url.startswith("https://") else 12
+    asyncio.run(wait_for_mcp(token, url, timeout))
