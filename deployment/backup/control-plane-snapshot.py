@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 ZERO_HASH = "0" * 64
 
 def verify_audit_chain(conn: sqlite3.Connection) -> bool:
@@ -46,11 +47,14 @@ def connect_readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
 
 def verify(path: Path, quiescent: bool = False) -> dict:
-    with connect_readonly(path) as conn:
-        try:
-            return validate(conn, quiescent=quiescent)
-        finally:
-            conn.close()
+    conn = connect_readonly(path)
+    try:
+        # Keep integrity, schema and audit checks in one consistent read
+        # transaction, including if the API is still writing in WAL mode.
+        conn.execute("BEGIN")
+        return validate(conn, quiescent=quiescent)
+    finally:
+        conn.close()
 
 def snapshot(source: Path, target: Path, quiescent: bool = False) -> dict:
     if target.exists() or target.is_symlink():
@@ -91,12 +95,27 @@ def main():
     for command in (backup, check):
         command.add_argument("--quiescent", action="store_true")
     args = parser.parse_args()
-    if args.command == "snapshot":
-        counts = snapshot(args.source, args.destination, args.quiescent)
-    else:
-        counts = verify(args.source, args.quiescent)
-    print("Verified SQLite integrity and schema. Task status counts:", counts)
+    try:
+        if args.command == "snapshot":
+            counts = snapshot(args.source, args.destination, args.quiescent)
+        else:
+            counts = verify(args.source, args.quiescent)
+    except sqlite3.Error as exc:
+        # Report SQLite's error category, not raw SQL or private database data.
+        print("SQLite validation failed:", getattr(exc, "sqlite_errorname", type(exc).__name__), file=sys.stderr)
+        return 1
+    except json.JSONDecodeError:
+        print("Audit event contains malformed JSON.", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print("Validation failed:", str(exc), file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print("Database access failed:", type(exc).__name__, "errno:", exc.errno, file=sys.stderr)
+        return 1
+    print("Verified SQLite integrity, schema and audit chain. Task status counts:", counts)
+    return 0
 
 if __name__ == "__main__":
     os.umask(0o077)
-    main()
+    raise SystemExit(main())

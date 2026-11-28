@@ -62,3 +62,13 @@ Do not reboot until the script completes the authenticated public checks.
 After successful checks, schedule the separate reboot acceptance with the
 owner; verify the SSD remains disconnected and repeat authenticated MCP and
 desktop tests after boot.
+
+## Resume when an existing microSD database fails validation
+
+The existing database is checked read-only as the pai-api service account,
+not root, to respect SQLite WAL/SHM ownership. The recovery script reports
+the exact validation category and file ownership/modes without printing
+credentials or records. It never bypasses integrity or audit-chain checks.
+If it still fails, retain the database and WAL/SHM files and investigate
+the reported SQLite error; do not remove sidecars, reset credentials or
+initialize another database merely to make the check pass.

@@ -51,3 +51,31 @@ def test_snapshot_rejects_broken_audit_chain(tmp_path):
     with pytest.raises(ValueError, match="Audit-chain"):
         helper.snapshot(original, tmp_path / "rejected.sqlite3")
     assert not (tmp_path / "rejected.sqlite3").exists()
+
+def test_verify_fresh_partial_recovery_with_credentials_and_audit(tmp_path):
+    import subprocess
+    import sys
+    original = tmp_path / "partially-enrolled.sqlite3"
+    store = SQLiteStore(str(original))
+    token = store.issue_token("fresh-chatgpt", "external-brain", "owner", {"context:read", "nodes:read"})
+    store.append_audit({"operation": "auth:verify", "result": "success"})
+    # Same stdin script invocation used with the service identity in recovery.
+    proc = subprocess.run([sys.executable, "-", "verify", str(original)],
+                          input=path.read_text(), text=True, capture_output=True)
+    assert proc.returncode == 0, proc.stderr
+    assert "audit chain" in proc.stdout
+    assert token not in proc.stdout + proc.stderr
+    assert store.verify_token(token)["client_id"] == "fresh-chatgpt"
+
+def test_verify_cli_reports_validation_failure_without_overwrite(tmp_path):
+    import subprocess
+    import sys
+    original = tmp_path / "invalid.sqlite3"
+    with sqlite3.connect(original) as conn:
+        conn.execute("CREATE TABLE unrelated (id INTEGER)")
+    before = original.read_bytes()
+    proc = subprocess.run([sys.executable, str(path), "verify", str(original)],
+                          text=True, capture_output=True)
+    assert proc.returncode == 1
+    assert "Not a Personal AI control-plane database" in proc.stderr
+    assert original.read_bytes() == before

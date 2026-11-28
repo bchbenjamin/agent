@@ -40,7 +40,17 @@ if [[ -n "$SOURCE" ]]; then
   echo "Verified source found; invoking guarded SQLite migration."
   bash "$REPO/deployment/install/migrate-control-plane-to-microsd.sh" "$SOURCE"
 elif [[ -e "$DB" || -L "$DB" ]]; then
-  [[ -f "$DB" && ! -L "$DB" ]] && valid_db "$DB" || { echo "MicroSD DB exists but fails validation; preserved and not overwritten." >&2; exit 4; }
+  [[ -f "$DB" && ! -L "$DB" ]] || { echo "MicroSD DB is not a regular non-symlink file; preserved." >&2; exit 4; }
+  # SQLite WAL/SHM files belong to pai-api. Validate using that same service
+  # identity so root does not create root-owned WAL/SHM sidecars. Pass code
+  # over stdin because the owner's repository may not be traversable by pai-api.
+  echo "Validating existing microSD database as pai-api (read-only)..."
+  if ! runuser -u pai-api -- python3 - verify "$DB" < "$REPO/deployment/backup/control-plane-snapshot.py"; then
+    echo "MicroSD DB validation failed; preserved and not overwritten." >&2
+    echo "The diagnostic above identifies the failed check. Do not delete or reinitialize the database." >&2
+    stat -c '%n owner=%U:%G mode=%a size=%s' /var/lib/pai-api "$DB" "$DB-wal" "$DB-shm" 2>/dev/null || true
+    exit 4
+  fi
   echo "Verified microSD DB already exists; preserving its records and credentials."
   systemctl stop personal-ai-mcp.service personal-ai-api.service personal-ai-node.service || true
   current_db="$(sed -n 's/^PAI_DB_PATH=//p' "$API_ENV" | head -1)"
