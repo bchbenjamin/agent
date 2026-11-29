@@ -44,7 +44,10 @@ def _configured() -> tuple[str, str, str] | None:
 
 def introspect_oauth_token(token: str) -> dict | None:
     config = _configured()
-    if not config or token.count(".") != 2 or len(token) > 8192:
+    if (
+        not config or not isinstance(token, str) or not token
+        or len(token) > 8192 or any(ord(char) < 0x21 or ord(char) > 0x7e for char in token)
+    ):
         return None
     url, client_id, secret = config
     basic = base64.b64encode(f"{client_id}:{secret}".encode()).decode("ascii")

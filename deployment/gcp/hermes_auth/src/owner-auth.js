@@ -2,10 +2,21 @@ import { randomBytes, createHash } from 'node:crypto';
 import { getPool } from './pg-adapter.js';
 import { totpCounter, verifyPassword } from './owner-credentials.js';
 
+let testDatabase;
+
+export function setAuthDatabaseForTests(database) {
+  if (process.env.NODE_ENV !== 'test') throw new Error('Test authentication database is available only in test mode');
+  testDatabase = database;
+}
+
+function authDb() {
+  return testDatabase || getPool(process.env.HERMES_AUTH_DATABASE_URL);
+}
+
 export async function authenticateOwner(method, email, credential, requestId) {
   const ownerId = process.env.HERMES_OWNER_USER_ID;
   if (!ownerId || typeof credential !== 'string' || credential.length > 1024) return null;
-  const db = getPool(process.env.HERMES_AUTH_DATABASE_URL);
+  const db = authDb();
   const windowId = Math.floor(Date.now() / 300000);
   const limits = await db.query(`INSERT INTO hermes_auth_limits(bucket,window_id,attempts)
     VALUES('owner-login',$1,1) ON CONFLICT(bucket) DO UPDATE SET
@@ -33,7 +44,7 @@ export async function authenticateOwner(method, email, credential, requestId) {
 }
 
 export async function recordOwnerLogin(ownerId, requestId) {
-  const db = getPool(process.env.HERMES_AUTH_DATABASE_URL);
+  const db = authDb();
   await db.query(`INSERT INTO hermes_oauth_audit(event,owner_id,outcome,request_id)
     VALUES('owner_login',$1,'success',$2)`, [ownerId, requestId || randomBytes(8).toString('hex')]);
 }

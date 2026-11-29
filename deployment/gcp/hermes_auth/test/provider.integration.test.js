@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, scryptSync, createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,10 @@ let child;
 let base;
 let temp;
 let output = '';
+let testPassword;
+let privateBase;
+let testIntrospectionId;
+let testIntrospectionSecret;
 
 async function freePort() {
   const server = createServer();
@@ -38,6 +42,7 @@ before(async () => {
   temp = await mkdtemp(join(tmpdir(), 'hermes-oauth-test-'));
   const localPort = await freePort();
   const privatePort = await freePort();
+  privateBase = `http://127.0.0.1:${privatePort}`;
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwk = privateKey.export({ format: 'jwk' });
   Object.assign(jwk, { kid: 'test-signing-key', use: 'sig', alg: 'RS256' });
@@ -45,6 +50,9 @@ before(async () => {
   await writeFile(jwksPath, JSON.stringify({ keys: [jwk] }), { mode: 0o600 });
   const issuer = 'https://relay-gcp.bchbenjamin.in/pi';
   base = `http://127.0.0.1:${localPort}`;
+  const passwordSalt = randomBytes(16);
+  testPassword = randomBytes(32).toString('base64url');
+  const passwordHash = `${passwordSalt.toString('hex')}:${scryptSync(testPassword, passwordSalt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex')}`;
   const env = {
     ...process.env,
     NODE_ENV: 'test',
@@ -60,9 +68,11 @@ before(async () => {
     HERMES_AUTH_DATABASE_URL: 'postgres://test:test@127.0.0.1:1/test',
     HERMES_OWNER_USER_ID: 'owner-fixture',
     HERMES_OWNER_EMAIL: 'owner@example.test',
-    HERMES_PASSWORD_HASH: '0123456789abcdef0123456789abcdef:' + '0'.repeat(128),
+    HERMES_PASSWORD_HASH: passwordHash,
     HERMES_TOTP_SECRET: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
   };
+  testIntrospectionId = env.PAI_OAUTH_INTROSPECTION_ID;
+  testIntrospectionSecret = env.PAI_OAUTH_INTROSPECTION_SECRET;
   child = spawn(process.execPath, ['src/server.js'], { cwd: new URL('..', import.meta.url), env, stdio: ['ignore','pipe','pipe'] });
   child.stdout.on('data', (chunk) => { output += chunk.toString(); });
   child.stderr.on('data', (chunk) => { output += chunk.toString(); });
@@ -149,5 +159,147 @@ test('authorization endpoint enforces exact redirect URIs and PKCE S256', async 
   const plainPkce = new URLSearchParams({ ...baseParams, code_challenge: 'a'.repeat(43), code_challenge_method: 'plain' });
   const plainPkceResponse = await fetch(`${base}/pi/auth?${plainPkce}`, { headers, redirect: 'manual' });
   assert.equal(plainPkceResponse.status, 303);
-  assert.equal(new URL(plainPkceResponse.headers.get('location')).searchParams.get('error'), 'invalid_request');
+  const plainPkceError = new URL(plainPkceResponse.headers.get('location'));
+  assert.equal(plainPkceError.searchParams.get('error'), 'invalid_request');
+  assert.equal(plainPkceError.searchParams.get('iss'), 'https://relay-gcp.bchbenjamin.in/pi');
+});
+
+test('authorization code exchange validates PKCE, rotates refresh tokens, and revokes access', async () => {
+  const cookies = new Map();
+  const forwarded = { host: 'relay-gcp.bchbenjamin.in', 'x-forwarded-host': 'relay-gcp.bchbenjamin.in', 'x-forwarded-proto': 'https' };
+  const headers = () => ({ ...forwarded, ...(cookies.size ? { cookie: [...cookies].map(([k,v]) => `${k}=${v}`).join('; ') } : {}) });
+  const call = async (url, data, origin='https://relay-gcp.bchbenjamin.in') => {
+    const response = await fetch(url, {
+      method: data ? 'POST' : 'GET',
+      redirect: 'manual',
+      headers: { ...headers(), ...(data ? { 'content-type':'application/x-www-form-urlencoded', origin } : {}) },
+      ...(data ? { body: new URLSearchParams(data) } : {}),
+    });
+    for (const setCookie of response.headers.getSetCookie()) {
+      const pair = setCookie.split(';', 1)[0];
+      const index = pair.indexOf('=');
+      if (index > 0) cookies.set(pair.slice(0,index), pair.slice(index+1));
+    }
+    return response;
+  };
+  const localizeIssuer = (url) => {
+    const parsed=new URL(url);
+    return parsed.hostname==='relay-gcp.bchbenjamin.in'
+      ? new URL(`${parsed.pathname}${parsed.search}${parsed.hash}`,base)
+      : parsed;
+  };
+  const begin = async () => {
+    const trace=[];
+    const verifier = randomBytes(48).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
+    const params = new URLSearchParams({
+      client_id:'oauth-test-client', response_type:'code', redirect_uri:redirectUri,
+      scope:'openid offline_access nodes:read', state:randomBytes(12).toString('hex'),
+      nonce:randomBytes(12).toString('hex'), prompt:'consent', resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
+      code_challenge:challenge, code_challenge_method:'S256',
+    });
+    let response = await call(`${base}/pi/auth?${params}`);
+    assert.equal(response.status,303,output.slice(-1500));
+    let next = localizeIssuer(new URL(response.headers.get('location'),`${base}/pi/auth`));
+    const follow = async (start) => {
+      let url=localizeIssuer(start);
+      for (let i=0;i<8;i++) {
+        if (url.hostname==='chatgpt.com') return { callback:url };
+        const res=await call(url);
+        trace.push(`${res.status}:${url.pathname.replace(/\/interaction\/[^/]+/,'/interaction/{uid}')}`);
+        if (res.status===200) return { page:url, response:res };
+        const errorBody=[302,303].includes(res.status)?'':(await res.clone().text()).slice(0,240);
+        assert.ok([302,303].includes(res.status),`unexpected OAuth interaction HTTP ${res.status}; cookies=${[...cookies.keys()].join(',')}; path=${url.pathname}; body=${errorBody}`);
+        url=localizeIssuer(new URL(res.headers.get('location'),url));
+      }
+      throw new Error('OAuth interaction redirect limit exceeded');
+    };
+    let step=await follow(next);
+    if (step.response) {
+      let page=step.page;
+      let html=await step.response.clone().text();
+      if (html.includes('Sign in to Hermes')) {
+        const csrf=html.match(/name="csrf" value="([^"]+)"/)?.[1];
+        assert.ok(csrf,'login form did not include a CSRF token');
+        const uid=page.pathname.split('/').at(-1);
+        response=await call(`${base}/pi/auth/interaction/${uid}/login`,{
+          csrf,email:'owner@example.test',credential:testPassword,method:'password',
+        });
+        trace.push(`${response.status}:/interaction/login`);
+        assert.ok([302,303].includes(response.status),`owner login HTTP ${response.status}: ${(await response.clone().text()).slice(0,180)}; server=${output.slice(-500)}`);
+        step=await follow(localizeIssuer(new URL(response.headers.get('location'),`${base}/pi/auth`)));
+      }
+      if (step.response) {
+        page=step.page;
+        html=await step.response.clone().text();
+        assert.ok(html.includes('Authorize access'),'owner consent form did not load');
+        const csrf=html.match(/name="csrf" value="([^"]+)"/)?.[1];
+        assert.ok(csrf,'consent form did not include a CSRF token');
+        const uid=page.pathname.split('/').at(-1);
+        response=await call(`${base}/pi/auth/interaction/${uid}/consent`,{csrf});
+        trace.push(`${response.status}:/interaction/consent`);
+        assert.ok([302,303].includes(response.status),`consent HTTP ${response.status}: ${(await response.clone().text()).slice(0,180)}`);
+        step=await follow(localizeIssuer(new URL(response.headers.get('location'),`${base}/pi/auth`)));
+      }
+    }
+    const nextCallback=step.callback;
+    const pageText=step.response?await step.response.clone().text():'';
+    assert.ok(nextCallback,`authorization did not reach callback; trace=${trace.join(' -> ')}; response_path=${step.page?.pathname||'none'} status=${step.response?.status||'none'} title=${pageText.match(/<h1>([^<]+)/)?.[1]||'none'} server=${output.slice(-700)}`);
+    assert.ok(nextCallback.searchParams.get('code'),'authorization code was not issued');
+    assert.equal(nextCallback.searchParams.get('iss'),'https://relay-gcp.bchbenjamin.in/pi');
+    return { code:nextCallback.searchParams.get('code'), verifier, redirectUri };
+  };
+  const exchange = async (authorization, verifier) => call(`${base}/pi/token`,{
+    grant_type:'authorization_code', code:authorization.code, redirect_uri:authorization.redirectUri,
+    client_id:'oauth-test-client', code_verifier:verifier,
+    resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
+  },'https://chatgpt.com');
+
+  const authorization = await begin();
+  const wrong = await exchange(authorization,randomBytes(48).toString('base64url'));
+  assert.equal(wrong.status,400,'wrong PKCE verifier must be rejected');
+
+  const validAuthorization = await begin();
+  const tokenResponse = await exchange(validAuthorization,validAuthorization.verifier);
+  assert.equal(tokenResponse.status,200,`${await tokenResponse.clone().text()}\n${output.slice(-1500)}`);
+  const tokens = await tokenResponse.json();
+  assert.equal(tokens.token_type,'Bearer');
+  assert.ok(tokens.expires_in > 0 && tokens.expires_in <= 300);
+  assert.ok(tokens.refresh_token,`refresh token absent; response keys=${Object.keys(tokens).join(',')}; scopes=${tokens.scope||''}; server=${output.slice(-1000)}`);
+  const introspect = async (token) => {
+    const auth=Buffer.from(`${testIntrospectionId}:${testIntrospectionSecret}`).toString('base64');
+    return fetch(`${privateBase}/pi/token/introspection`,{
+      method:'POST',headers:{authorization:`Basic ${auth}`,'content-type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({token}),
+    });
+  };
+  const active=await introspect(tokens.access_token);
+  assert.equal(active.status,200);
+  const activeClaims=await active.json();
+  assert.equal(activeClaims.active,true);
+  assert.equal(activeClaims.iss,'https://relay-gcp.bchbenjamin.in/pi');
+  assert.equal(activeClaims.aud,'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp');
+  assert.ok(activeClaims.scope.includes('nodes:read'));
+
+  const refreshResponse = await call(`${base}/pi/token`,{
+    grant_type:'refresh_token', refresh_token:tokens.refresh_token,
+    client_id:'oauth-test-client', resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
+  },'https://chatgpt.com');
+  assert.equal(refreshResponse.status,200,output.slice(-1500));
+  const rotated = await refreshResponse.json();
+  assert.ok(rotated.refresh_token && rotated.refresh_token!==tokens.refresh_token);
+  const replay = await call(`${base}/pi/token`,{
+    grant_type:'refresh_token', refresh_token:tokens.refresh_token,
+    client_id:'oauth-test-client', resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
+  },'https://chatgpt.com');
+  assert.equal(replay.status,400,'refresh token replay must be rejected');
+
+  const revoked = await call(`${base}/pi/token/revocation`,{
+    token:rotated.access_token, token_type_hint:'access_token', client_id:'oauth-test-client',
+  },'https://chatgpt.com');
+  assert.equal(revoked.status,200,await revoked.clone().text());
+  const inactive=await introspect(rotated.access_token);
+  assert.equal(inactive.status,200);
+  assert.equal((await inactive.json()).active,false);
 });

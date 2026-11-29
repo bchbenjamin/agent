@@ -1,36 +1,74 @@
 # Centralized OAuth for external Hermes MCP clients
 
-## Status
+## Deployment status
 
-The implementation is prepared in `deployment/gcp/hermes_auth/`; it is not deployed. The GCP VM and public Pi relay remain unchanged. Existing API-issued bearer credentials continue to work. The new API/MCP code supports fail-closed OAuth introspection over Tailscale and advertises the protected-resource metadata URL on missing/invalid bearer requests.
+The central OAuth service is deployed and enabled on `ai-gateway-hermes` as `hermes-auth.service`, using Node.js 24.22.3, the existing `hermes-personal-ai` Neon database, and the existing `relay-gcp.bchbenjamin.in` tunnel. The OAuth migration was applied after backup copies of the three owner-auth tables were made. Public authorization-server, protected-resource, and OIDC discovery endpoints return HTTP 200. The public introspection route is blocked by Nginx (HTTP 404); introspection listens only on the VM's Tailscale address. Owner TOTP authentication reached the consent step in a live public flow.
+
+The Pi still needs the reviewed privileged update in `deployment/install/install-pi-oauth-introspection.sh`. Until that one command is run, the API/MCP deployment does not validate new OAuth tokens and its 401 challenge may be absent. Legacy scoped bearer authentication and existing Pi services remain active.
 
 ## Design
 
 - Resource: `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp`
 - Issuer: `https://relay-gcp.bchbenjamin.in/pi`
-- OAuth library: `oidc-provider` 9.15.1 (authorization code + PKCE S256, resource indicators, CIMD, short JWT access token lifetime, rotating refresh tokens, revocation and durable PostgreSQL adapter).
-- Owner credentials and owner-session/TOTP replay tables: existing Morphic `hermes-personal-ai` Neon project. The unrelated `hermes-db` project is out of scope.
-- Pi validates old opaque Personal AI bearer credentials as before. New OAuth JWTs are introspected only against GCP's private Tailscale listener, fixed to `/pi/token/introspection`; outage returns 503 and never grants access.
-- All external-brain tokens are mapped to `external-brain`; approval and node-admin scopes are not issuable. The Pi approval service remains the only authority for approvals.
-- ChatGPT uses CIMD and exact callback allowlists; no DCR endpoint is provided.
-- Gateway inference auth/database/provider configuration is independent.
+- Authorization server metadata: `https://relay-gcp.bchbenjamin.in/.well-known/oauth-authorization-server/pi`
+- Protected resource metadata: `https://relay-gcp.bchbenjamin.in/.well-known/oauth-protected-resource/pi/mcp/mcp`
+- Authorization: `https://relay-gcp.bchbenjamin.in/pi/auth`
+- Token: `https://relay-gcp.bchbenjamin.in/pi/token`
+- Revocation: `https://relay-gcp.bchbenjamin.in/pi/token/revocation`
+- OAuth library: `oidc-provider` 9.15.1 (authorization code + PKCE S256, resource indicators, CIMD, short-lived opaque revocable access tokens, rotating refresh tokens, revocation, and durable PostgreSQL adapter).
+- Pi validates existing scoped Personal AI bearer credentials first. OAuth opaque access tokens are introspected only against GCP's private Tailscale listener at `http://100.86.220.83:18084/pi/token/introspection`; outage returns 503 and never grants access.
+- External-client scopes are bounded by the existing control-plane policy. `tasks:approve` and `nodes:admin` are never issuable. The Pi approval service remains the only approval authority.
+- ChatGPT uses CIMD; there is no DCR endpoint. Google login and Morphic OIDC-client migration are not yet implemented.
+- Gateway inference authentication and provider configuration remain independent.
 
-## Missing prerequisites
+## Owner configuration
 
-The existing Vercel deployment environment does not expose the write-only database URL, scrypt hash, TOTP seed, or Google OAuth client secret to this deployment session. Read-only checks on the Pi and GCP found no copies in the examined configuration directories. They must be placed into root-controlled GCP configuration by the owner from the authorized source; do not reset identity values. The central service currently supports password/TOTP only; Google login compatibility requires implementing and testing the central Google callback before moving Morphic login to it. Morphic has not yet been refactored as an OIDC client.
+The existing owner ID and email were recovered from the existing Neon/Morphic configuration. The authorized password reset and supplied TOTP seed are installed for the central service. A new random password is stored owner-readable at `~/.config/personal-ai/hermes-owner-password` (mode 0600). The reset does not alter owner-session rows, Hermes history, Personal AI database state, device registrations, or legacy scoped bearer tokens.
 
-## Deployment order
+Central OAuth currently supports password and TOTP. Google login remains available in the existing Morphic deployment but is not wired into this central service. Do not migrate Morphic login until its Google callback/client flow is implemented and tested.
 
-1. Back up the existing Neon project and verify the `hermes_owner_sessions`, `hermes_auth_limits`, and `hermes_totp_replay` tables.
-2. Provide existing owner identity values and connection string in `/etc/hermes-auth/hermes-auth.env`, mode 0640 `root:hermes-auth`; include a dedicated private introspection client credential. Do not use browser cookies or inference keys as MCP tokens.
-3. Generate private OIDC signing keys under `/etc/hermes-auth/oidc-jwks.json`, mode 0640 `root:hermes-auth`; protect backups.
-4. Apply `deployment/gcp/hermes_auth/migrations/001_oauth.sql` to `hermes-personal-ai` only.
-5. Install source with `sudo deployment/gcp/hermes_auth/install-hermes-auth.sh`, validate config, then enable/start service.
-6. Add `nginx-oauth.locations.conf` to the private device-access Nginx server and test `nginx -t`. Do not expose private introspection via public Nginx.
-7. Add Cloudflare Browser Integrity exception for only `/.well-known/oauth-authorization-server/pi` and `/.well-known/oauth-protected-resource/pi/mcp/mcp`; current `/pi/*` exception already covers issuer endpoints.
-8. Configure the Pi API to introspect at `http://100.86.220.83:18084/pi/token/introspection` with the dedicated client secret, issuer `https://relay-gcp.bchbenjamin.in/pi`, and exact audience above.
-9. Verify discovery, registration/CIMD, OAuth code+PKCE exchange/replay, scope/audience/expiry/revocation, public MCP initialization and tool calls before ChatGPT custom MCP registration.
+## Pi resource-server update
+
+Run once on the Pi from the `bchbenjamin` account:
+
+```sh
+sudo bash ~/personal-ai-infrastructure/deployment/install/install-pi-oauth-introspection.sh
+```
+
+The script updates only the two API auth modules, MCP HTTP challenge middleware, and `/etc/personal-ai/api.env`. It creates protected backups and restarts only the API and MCP services. The handoff credential is mode 0600 and is retired by the script after a successful health and unauthenticated challenge check.
+
+Afterward verify bearer-token introspection from Pi to GCP and run a harmless MCP `list_nodes` call. Keep the original bootstrap/session/database credentials unchanged.
+
+## ChatGPT registration
+
+In ChatGPT web: **Plugins → Add → Add custom MCP server**. Enter:
+
+- Name: `Hermes Personal AI`
+- Server URL: `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp`
+- Authentication: OAuth
+- Issuer: `https://relay-gcp.bchbenjamin.in/pi`
+- CIMD client ID: ChatGPT supplies `https://chatgpt.com/oauth/client.json` (or its callback-specific CIMD document). No client registration endpoint is exposed.
+- Callback: `https://chatgpt.com/connector_platform_oauth_redirect` when RFC 9207 issuer identification is accepted.
+- Required scope for device discovery: `nodes:read`. Request additional scopes only when needed. Never grant `nodes:admin` or `tasks:approve`.
+
+The issuer requires authorization code + PKCE S256, resource indicator, exact ChatGPT redirect URI, and owner consent. ChatGPT's current CIMD declares `private_key_jwt`; the provider accepts that method and verifies against the public JWKS published in the CIMD document. Refresh tokens rotate. OpenAI currently documents its custom MCP connection flow and CIMD behavior in the [Authentication guide](https://developers.openai.com/plugins/build/auth) and [custom MCP server guide](https://developers.openai.com/api/docs/guides/custom-mcp-server).
+
+## Verification performed
+
+- OAuth service is active/enabled; systemd runs it as the dedicated `hermes-auth` account.
+- The service listens on GCP loopback port 18083 and Tailscale port 18084; no public VM port was added.
+- Public authorization-server, protected-resource, and OIDC discovery metadata returned HTTP 200 through Cloudflare.
+- Public POST to `/pi/token/introspection` returned HTTP 404.
+- Public MCP initialization without a bearer returned HTTP 401; it did not yet include `WWW-Authenticate` because Pi middleware is pending.
+- Live owner TOTP sign-in succeeded and reached the owner-consent page. Production authorization-code completion and exchange have not been verified.
+- OAuth automated tests on GCP: 6 passed, 0 failed, covering PKCE mismatch, code exchange, resource audience, refresh rotation/replay rejection, and access-token revocation. Pi Python introspection tests: 4 passed. Node dependency audit: 0 vulnerabilities.
+- Latest GCP service measurement: about 95 MiB RSS; host had about 408 MiB available RAM and 481 MiB swap used.
+- Legacy public MCP bearer behavior was not changed by the GCP deployment. Production OAuth introspection and the MCP challenge remain pending the Pi script.
+
+## Cloudflare
+
+The existing `/pi/*` browser-integrity exception covers issuer endpoints. Both root discovery URLs returned HTTP 200; no additional Cloudflare change is currently needed. Keep the global security configuration unchanged.
 
 ## Rollback
 
-Disable `hermes-auth.service`, remove only the OAuth Nginx locations and Pi introspection environment values, then restart the existing proxy/API/MCP services only if their configuration changed. Legacy scoped bearer tokens remain independent. Keep the OAuth PostgreSQL tables for audit/grant recovery unless explicitly approved for cleanup.
+On GCP, disable `hermes-auth.service`, restore the latest `/var/backups/device-access/nginx.conf.*`, remove the OAuth include, and restart only `device-access-proxy.service`. On the Pi, restore files from `/var/backups/personal-ai/oauth-introspection-*` and restart only `personal-ai-api.service` and `personal-ai-mcp.service`. Legacy scoped bearer clients remain independent. Keep OAuth PostgreSQL tables for audit/grant recovery unless cleanup is separately authorized.

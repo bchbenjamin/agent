@@ -7,7 +7,7 @@ import Provider, { interactionPolicy } from 'oidc-provider';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createPgAdapter, getPool, audit } from './pg-adapter.js';
-import { authenticateOwner, recordOwnerLogin, requestId } from './owner-auth.js';
+import { authenticateOwner, recordOwnerLogin, requestId, setAuthDatabaseForTests } from './owner-auth.js';
 import { filterGrantedScopes, MCP_RESOURCE, OIDC_SCOPES, PUBLIC_SCOPES, supportedClientIdDocument, supportedChatGptCimdClient } from './policy.js';
 
 const REQUIRED = ['OIDC_ISSUER','OIDC_RESOURCE','OIDC_COOKIE_KEY','PAI_OAUTH_INTROSPECTION_ID','PAI_OAUTH_INTROSPECTION_SECRET','HERMES_AUTH_DATABASE_URL','HERMES_OWNER_USER_ID','HERMES_OWNER_EMAIL','HERMES_PASSWORD_HASH','HERMES_TOTP_SECRET'];
@@ -19,7 +19,12 @@ if (new URL(issuer).pathname !== '/pi') throw new Error('OIDC_ISSUER must use th
 const keyset = JSON.parse(await readFile(process.env.OIDC_JWKS_FILE || '/var/lib/hermes-auth/oidc-jwks.json','utf8'));
 if (!Array.isArray(keyset.keys) || !keyset.keys.some((key) => key.d && key.use === 'sig')) throw new Error('OIDC signing keyset is invalid');
 const testMode = process.env.NODE_ENV === 'test';
-const db = testMode ? { query: async () => ({ rows: [], rowCount: 0 }) } : getPool(process.env.HERMES_AUTH_DATABASE_URL);
+const db = testMode ? {
+  query: async (sql) => sql.includes('hermes_auth_limits')
+    ? ({ rows: [{ attempts: 1 }], rowCount: 1 })
+    : ({ rows: [], rowCount: 0 }),
+} : getPool(process.env.HERMES_AUTH_DATABASE_URL);
+if (testMode) setAuthDatabaseForTests(db);
 
 const internalClientId = process.env.PAI_OAUTH_INTROSPECTION_ID;
 const internalClientSecret = process.env.PAI_OAUTH_INTROSPECTION_SECRET;
@@ -34,7 +39,7 @@ const introspectionClient = {
 const basePolicy = interactionPolicy.base();
 const provider = new Provider(issuer, {
   ...(testMode ? {} : { adapter: createPgAdapter(process.env.HERMES_AUTH_DATABASE_URL) }),
-  clients: [introspectionClient, ...(testMode ? [{ client_id: 'oauth-test-client', client_name: 'OAuth test client', token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'], redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] }] : [])],
+  clients: [introspectionClient, ...(testMode ? [{ client_id: 'oauth-test-client', client_name: 'OAuth test client', token_endpoint_auth_method: 'none', grant_types: ['authorization_code','refresh_token'], response_types: ['code'], redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] }] : [])],
   clientAuthMethods: ['none','client_secret_basic','private_key_jwt'],
   clientDefaults: { token_endpoint_auth_method: 'none', grant_types: ['authorization_code','refresh_token'], response_types: ['code'] },
   jwks: keyset,
@@ -43,6 +48,13 @@ const provider = new Provider(issuer, {
   subjectTypes: ['public'],
   pkce: { required: () => true },
   rotateRefreshToken: true,
+  issueRefreshToken: async (_ctx, client, source) => {
+    if (!client.grantTypeAllowed('refresh_token')) return false;
+    if (source.scopes.has('offline_access')) return true;
+    if (!source.grantId) return false;
+    const grant = await provider.Grant.find(source.grantId);
+    return String(grant?.getOIDCScope?.() || '').split(/\s+/).includes('offline_access');
+  },
   ttl: { AccessToken: 300, AuthorizationCode: 60, IdToken: 300, RefreshToken: 60 * 60 * 24 * 30, Session: 60 * 60 * 12, Grant: 60 * 60 * 24 * 30 },
   cookies: { keys: [process.env.OIDC_COOKIE_KEY], short: { secure: true, sameSite: 'lax' }, long: { secure: true, sameSite: 'lax' } },
   interactions: { policy: basePolicy, url: (_ctx, interaction) => `${issuer}/auth/interaction/${interaction.uid}` },
@@ -61,7 +73,7 @@ const provider = new Provider(issuer, {
       defaultResource: async (_ctx, _client, oneOf) => oneOf?.length === 1 ? oneOf[0] : undefined,
       getResourceServerInfo: async (_ctx, requestedResource, client) => {
         if (requestedResource !== resource || client.clientId === internalClientId) throw new errors.InvalidTarget('Unsupported resource');
-        return { scope: PUBLIC_SCOPES.join(' '), audience: resource, accessTokenTTL: 300, accessTokenFormat: 'jwt', jwt: { sign: { alg: 'RS256' } } };
+        return { scope: PUBLIC_SCOPES.join(' '), audience: resource, accessTokenTTL: 300, accessTokenFormat: 'opaque' };
       },
     },
     clientIdMetadataDocument: {
@@ -155,7 +167,9 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
     const clientId = details.params.client_id;
     let grant = details.grantId ? await provider.Grant.find(details.grantId) : undefined;
     if (!grant) grant = new provider.Grant({ accountId: ownerId, clientId });
-    const oidc = requested.filter((scope) => ['openid','offline_access'].includes(scope));
+    // oidc-provider also validates its global scope grant separately from the
+    // resource-specific grant. Resource scopes must therefore appear in both.
+    const oidc = requested;
     const resourceScopes = requested.filter((scope) => PUBLIC_SCOPES.includes(scope));
     if (oidc.length) grant.addOIDCScope(oidc.join(' '));
     if (resourceScopes.length) grant.addResourceScope(resource, resourceScopes.join(' '));
