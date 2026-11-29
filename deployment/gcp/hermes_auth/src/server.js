@@ -6,6 +6,7 @@ import { errors } from 'oidc-provider';
 import Provider, { interactionPolicy } from 'oidc-provider';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { renderInteraction, loginBody, consentBody } from './interaction-ui.js';
 import { createPgAdapter, getPool, audit } from './pg-adapter.js';
 import { authenticateOwner, recordOwnerLogin, requestId, setAuthDatabaseForTests } from './owner-auth.js';
 import { filterGrantedScopes, MCP_RESOURCE, OIDC_SCOPES, PUBLIC_SCOPES, supportedClientIdDocument, supportedChatGptCimdClient } from './policy.js';
@@ -51,6 +52,7 @@ const provider = new Provider(issuer, {
   issueRefreshToken: async (_ctx, client, source) => {
     if (!client.grantTypeAllowed('refresh_token')) return false;
     if (source.scopes.has('offline_access')) return true;
+    if (supportedChatGptCimdClient(client) && source.grantId) return true;
     if (!source.grantId) return false;
     const grant = await provider.Grant.find(source.grantId);
     return String(grant?.getOIDCScope?.() || '').split(/\s+/).includes('offline_access');
@@ -119,53 +121,59 @@ function csrfMatches(ctx, value) {
   const a = Buffer.from(cookie); const b = Buffer.from(value);
   return a.length === b.length && timingSafeEqual(a,b);
 }
-function html(text) { return String(text).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function interactionPage(ctx, { title, body }) {
+function interactionPage(ctx, { title, subtitle, body, status=200 }) {
   const csrf = csrfToken();
   ctx.cookies.set('__Host-hermes-oauth-csrf', csrf, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 300000 });
-  ctx.type = 'html';
+  const page=renderInteraction({ title, subtitle, body, csrf });
+  ctx.status=status;
+  ctx.type='html';
   ctx.set('Cache-Control','no-store');
-  ctx.body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${html(title)}</title><main><h1>${html(title)}</h1>${body.replaceAll('{{CSRF}}', csrf)}</main></html>`;
+  ctx.set('Referrer-Policy','no-referrer');
+  ctx.set('Content-Security-Policy',page.policy);
+  ctx.set('X-Content-Type-Options','nosniff');
+  ctx.body=page.html;
+}
+function loginPage(ctx, error='', status=200) {
+  return interactionPage(ctx,{title:'Sign in to Hermes',subtitle:'Your private identity.',body:loginBody(ctx.params.uid,error),status});
 }
 router.get('/auth/interaction/:uid', async (ctx) => {
   const details = await provider.interactionDetails(ctx.req, ctx.res);
   if (details.uid !== ctx.params.uid) { ctx.status = 400; ctx.body = 'Invalid interaction'; return; }
   const reqId = requestId(ctx);
   if (details.prompt.name === 'login') {
-    return interactionPage(ctx, { title: 'Sign in to Hermes', body: `<form method="post" action="/pi/auth/interaction/${encodeURIComponent(ctx.params.uid)}/login"><input type="hidden" name="csrf" value="{{CSRF}}"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password or authenticator code<input name="credential" type="password" autocomplete="current-password" required></label><label>Method<select name="method"><option value="password">Password</option><option value="totp">Authenticator code</option></select></label><button type="submit">Continue</button></form>` });
+    return loginPage(ctx);
   }
   if (details.prompt.name === 'consent') {
     const requested = filterGrantedScopes(details.params.scope || '');
     if (!requested) { ctx.status = 400; ctx.body = 'Unsupported scope requested'; return; }
     const client = await provider.Client.find(details.params.client_id);
-    const items = requested.filter((scope) => PUBLIC_SCOPES.includes(scope)).map((scope) => `<li>${html(scope)}</li>`).join('');
-    const safeClient = html(client?.clientName || details.params.client_id);
-    return interactionPage(ctx, { title: 'Authorize access', body: `<p>${safeClient} requests these permissions:</p><ul>${items}</ul><form method="post" action="/pi/auth/interaction/${encodeURIComponent(ctx.params.uid)}/consent"><input type="hidden" name="csrf" value="{{CSRF}}"><button type="submit">Allow</button></form>` });
+    return interactionPage(ctx,{title:'Authorize access',subtitle:'Stay in control.',body:consentBody(ctx.params.uid,client?.clientName || details.params.client_id,requested)});
   }
   ctx.status = 400; ctx.body = 'Unsupported authorization interaction';
 });
 router.post('/auth/interaction/:uid/login', async (ctx) => {
   const details = await provider.interactionDetails(ctx.req, ctx.res);
-  if (details.uid !== ctx.params.uid || !csrfMatches(ctx, ctx.request.body?.csrf)) { ctx.status=403; ctx.body='Invalid request'; return; }
+  if (details.uid !== ctx.params.uid || details.prompt.name !== 'login' || !csrfMatches(ctx, ctx.request.body?.csrf)) { ctx.status=403; ctx.body='Invalid request'; return; }
   try {
     const ownerId = await authenticateOwner(ctx.request.body?.method, ctx.request.body?.email, ctx.request.body?.credential, requestId(ctx));
-    if (!ownerId) { await audit(db,'owner_login',null,null,'rejected',requestId(ctx)); ctx.status=401; ctx.body='Invalid credentials or too many attempts'; return; }
+    if (!ownerId) { await audit(db,'owner_login',null,null,'rejected',requestId(ctx)); return loginPage(ctx,'Invalid credentials or too many attempts. Try again with a fresh code.',401); }
     await recordOwnerLogin(ownerId, requestId(ctx));
     await provider.interactionFinished(ctx.req,ctx.res,{login:{accountId:ownerId}},{mergeWithLastSubmission:true});
   } catch (error) {
     console.error(JSON.stringify({event:'owner_login_unavailable',request_id:requestId(ctx),error:error?.name||'Error'}));
-    ctx.status=503; ctx.body='Owner authentication is unavailable';
+    return loginPage(ctx,'Owner authentication is temporarily unavailable. Please try again.',503);
   }
 });
 router.post('/auth/interaction/:uid/consent', async (ctx) => {
   const details = await provider.interactionDetails(ctx.req, ctx.res);
-  if (details.uid !== ctx.params.uid || !csrfMatches(ctx, ctx.request.body?.csrf)) { ctx.status=403; ctx.body='Invalid request'; return; }
+  if (details.uid !== ctx.params.uid || details.prompt.name !== 'consent' || !csrfMatches(ctx, ctx.request.body?.csrf)) { ctx.status=403; ctx.body='Invalid request'; return; }
   const ownerId = process.env.HERMES_OWNER_USER_ID;
   const requested = filterGrantedScopes(details.params.scope || '');
   if (!requested || !ownerId || details.session?.accountId !== ownerId) { ctx.status=403; ctx.body='Owner approval required'; return; }
   try {
     const clientId = details.params.client_id;
     let grant = details.grantId ? await provider.Grant.find(details.grantId) : undefined;
+    if (grant && (grant.accountId !== ownerId || grant.clientId !== clientId)) throw new Error('Grant owner or client mismatch');
     if (!grant) grant = new provider.Grant({ accountId: ownerId, clientId });
     // oidc-provider also validates its global scope grant separately from the
     // resource-specific grant. Resource scopes must therefore appear in both.
@@ -174,12 +182,28 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
     if (oidc.length) grant.addOIDCScope(oidc.join(' '));
     if (resourceScopes.length) grant.addResourceScope(resource, resourceScopes.join(' '));
     const grantId = await grant.save();
+    // Check the persisted record, not just the in-memory object. A stale or
+    // incomplete grant otherwise causes oidc-provider to prompt endlessly.
+    const saved = await provider.Grant.find(grantId);
+    if (!saved || requested.some(scope=>!saved.getOIDCScope().split(/\s+/).includes(scope))
+        || resourceScopes.some(scope=>!saved.getResourceScope(resource).split(/\s+/).includes(scope))) {
+      throw new Error('Consent grant did not persist all approved scopes');
+    }
     await audit(db,'client_consent',ownerId,clientId,'approved',requestId(ctx));
     await provider.interactionFinished(ctx.req,ctx.res,{consent:{grantId}},{mergeWithLastSubmission:true});
   } catch (error) {
     console.error(JSON.stringify({event:'consent_failed',request_id:requestId(ctx),error:error?.name||'Error'}));
-    ctx.status=503; ctx.body='Consent could not be recorded';
+    return interactionPage(ctx,{title:'Authorization interrupted',subtitle:'Try again.',body:'<div class="panel"><p>Hermes could not finish the consent request. Return to ChatGPT and reconnect to retry safely.</p></div>',status:503});
   }
+});
+router.post('/auth/interaction/:uid/deny', async (ctx) => {
+  const details=await provider.interactionDetails(ctx.req,ctx.res);
+  if (details.uid!==ctx.params.uid || details.prompt.name!=='consent' || !csrfMatches(ctx,ctx.request.body?.csrf)
+      || details.session?.accountId!==process.env.HERMES_OWNER_USER_ID) {
+    ctx.status=403;ctx.body='Invalid request';return;
+  }
+  await audit(db,'client_consent',details.session.accountId,details.params.client_id,'denied',requestId(ctx));
+  await provider.interactionFinished(ctx.req,ctx.res,{error:'access_denied',error_description:'The owner declined access'},{mergeWithLastSubmission:false});
 });
 metadataRouter.get('/.well-known/oauth-protected-resource/pi/mcp/mcp', (ctx) => {
   ctx.body = { resource, authorization_servers: [issuer], scopes_supported: PUBLIC_SCOPES, bearer_methods_supported: ['header'] };
@@ -201,7 +225,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok' }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'consent-ui-v2' }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());

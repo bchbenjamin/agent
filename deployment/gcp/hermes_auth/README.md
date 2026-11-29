@@ -39,3 +39,15 @@ Do not disable WAF/browser integrity globally. After the Pi update, verify the p
 GCP deployment verification: service active and enabled, public authorization-server and protected-resource metadata HTTP 200, OIDC discovery HTTP 200, and public introspection HTTP 404. Public unauthenticated MCP currently returns 401 but has no resource-metadata challenge until the Pi privileged updater is run. A live owner TOTP login reached the consent page. The isolated Node integration suite passed 6/6, including PKCE mismatch rejection, authorization-code exchange, audience-bound introspection, refresh rotation and replay rejection, and access-token revocation; Python introspection unit tests passed 4/4. A production ChatGPT authorization-code exchange and OAuth-authenticated MCP request are still pending the Pi update and owner-side ChatGPT registration. Never log request bodies, authorization headers, codes, tokens, owner credentials, or database URLs.
 
 To roll back, stop/disable `hermes-auth.service`, remove only its Nginx route include, and restore the previous Nginx config. Legacy Personal AI scoped bearer clients remain valid independently. Do not drop OAuth tables until the owner confirms no outstanding grants; an OAuth rollback does not require deleting identity/session tables.
+
+### Consent UI and live source updates
+
+The owner-provided root DESIGN.md is the visual standard. The server-rendered authentication UI uses local CSS and scripts with nonce-based CSP, no third-party assets, human-readable permission descriptions and an explicit denial action.
+
+The November consent-loop incident showed that resource-only scopes were persisted without their corresponding global grants. The latest handler records both sets and rereads the grant before resuming authorization. The integration suite exercises ChatGPT's full resource-only scope request (without openid/offline_access), cancellation, callback state, and the token exchange. A live production retry remains required.
+
+From the normal Pi user, after pulling the tested branch:
+
+    bash deployment/install/deploy-hermes-auth-ui-from-pi.sh
+
+This sends only the two reviewed source files and updater over Tailscale SSH, backs up installed source, restarts only hermes-auth.service, and checks the local health revision consent-ui-v2. It preserves the owner identity, Neon database, signing keys, existing OAuth grants, Pi services, Nginx and inference gateway. If the update fails it restores the previous source and checks service readiness. Start a fresh ChatGPT OAuth connection after successful deployment rather than reusing the previous interaction.

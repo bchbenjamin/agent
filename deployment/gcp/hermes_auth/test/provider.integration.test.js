@@ -188,15 +188,15 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
       ? new URL(`${parsed.pathname}${parsed.search}${parsed.hash}`,base)
       : parsed;
   };
-  const begin = async () => {
+  const begin = async (scope='openid offline_access nodes:read', deny=false, clientId='oauth-test-client') => {
     const trace=[];
     const verifier = randomBytes(48).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
     const params = new URLSearchParams({
-      client_id:'oauth-test-client', response_type:'code', redirect_uri:redirectUri,
-      scope:'openid offline_access nodes:read', state:randomBytes(12).toString('hex'),
-      nonce:randomBytes(12).toString('hex'), prompt:'consent', resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
+      client_id:clientId, response_type:'code', redirect_uri:redirectUri,
+      scope, state:randomBytes(12).toString('hex'),
+      ...(scope.split(' ').includes('openid') ? {nonce:randomBytes(12).toString('hex')} : {}), prompt:'consent', resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
       code_challenge:challenge, code_challenge_method:'S256',
     });
     let response = await call(`${base}/pi/auth?${params}`);
@@ -234,10 +234,13 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
         page=step.page;
         html=await step.response.clone().text();
         assert.ok(html.includes('Authorize access'),'owner consent form did not load');
+        assert.ok(html.includes('#0075ff') && html.includes('width=device-width, initial-scale=1'));
+        assert.ok(step.response.headers.get('content-security-policy')?.includes("form-action 'self' https://chatgpt.com"));
+        assert.ok(html.includes('Allow access') && html.includes('/deny'));
         const csrf=html.match(/name="csrf" value="([^"]+)"/)?.[1];
         assert.ok(csrf,'consent form did not include a CSRF token');
         const uid=page.pathname.split('/').at(-1);
-        response=await call(`${base}/pi/auth/interaction/${uid}/consent`,{csrf});
+        response=await call(`${base}/pi/auth/interaction/${uid}/${deny?"deny":"consent"}`,{csrf});
         trace.push(`${response.status}:/interaction/consent`);
         assert.ok([302,303].includes(response.status),`consent HTTP ${response.status}: ${(await response.clone().text()).slice(0,180)}`);
         step=await follow(localizeIssuer(new URL(response.headers.get('location'),`${base}/pi/auth`)));
@@ -246,16 +249,31 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
     const nextCallback=step.callback;
     const pageText=step.response?await step.response.clone().text():'';
     assert.ok(nextCallback,`authorization did not reach callback; trace=${trace.join(' -> ')}; response_path=${step.page?.pathname||'none'} status=${step.response?.status||'none'} title=${pageText.match(/<h1>([^<]+)/)?.[1]||'none'} server=${output.slice(-700)}`);
+    assert.equal(nextCallback.searchParams.get('state'),params.get('state'));
+    if (deny) {
+      assert.equal(nextCallback.searchParams.get('error'),'access_denied',nextCallback.searchParams.get('error_description'));
+      assert.equal(nextCallback.searchParams.get('code'),null);
+      return;
+    }
     assert.ok(nextCallback.searchParams.get('code'),'authorization code was not issued');
     assert.equal(nextCallback.searchParams.get('iss'),'https://relay-gcp.bchbenjamin.in/pi');
-    return { code:nextCallback.searchParams.get('code'), verifier, redirectUri };
+    return { code:nextCallback.searchParams.get('code'), verifier, redirectUri, clientId };
   };
   const exchange = async (authorization, verifier) => call(`${base}/pi/token`,{
     grant_type:'authorization_code', code:authorization.code, redirect_uri:authorization.redirectUri,
-    client_id:'oauth-test-client', code_verifier:verifier,
+    client_id:authorization.clientId, code_verifier:verifier,
     resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
   },'https://chatgpt.com');
 
+  // The real ChatGPT request contains all MCP scopes and no openid/offline_access.
+  // It must leave consent on the first submission and return an actual code.
+  const chatgptScopes='context:read context:write nodes:read files:read files:write terminal:execute services:manage deploy:execute sessions:read box:read box:execute beeper:read';
+  await begin(chatgptScopes,true);
+  const realRequest=await begin(chatgptScopes);
+  const realExchange=await exchange(realRequest,realRequest.verifier);
+  assert.equal(realExchange.status,200,await realExchange.clone().text());
+  const realTokens=await realExchange.json();
+  assert.deepEqual(new Set(realTokens.scope.split(' ')),new Set(chatgptScopes.split(' ')));
   const authorization = await begin();
   const wrong = await exchange(authorization,randomBytes(48).toString('base64url'));
   assert.equal(wrong.status,400,'wrong PKCE verifier must be rejected');
