@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the prepared OAuth resource-server validator on the existing Pi API.
 # Run once as: sudo bash ~/personal-ai-infrastructure/deployment/install/install-pi-oauth-introspection.sh
-set -Eeuo pipefail
+set -euo pipefail
 
 [[ "$(id -u)" -eq 0 ]] || { echo 'Run through sudo from the bchbenjamin account.' >&2; exit 1; }
 [[ "${SUDO_USER:-}" == 'bchbenjamin' ]] || { echo 'Expected SUDO_USER=bchbenjamin.' >&2; exit 1; }
@@ -17,6 +17,45 @@ API_ENV=/etc/personal-ai/api.env
 [[ -f "$API_ENV" && -s /var/lib/pai-api/control-plane.sqlite3 ]] || { echo 'Existing production API configuration or database is missing; refusing to initialize state.' >&2; exit 1; }
 id pai-api >/dev/null 2>&1 || { echo 'pai-api service account is missing.' >&2; exit 1; }
 
+# Type=simple units report active before their HTTP listeners are ready.
+# A prior failed attempt can also leave systemd's start-limit counter exhausted.
+wait_api() {
+  for _ in $(seq 1 60); do
+    if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1; then
+      systemctl is-active --quiet personal-ai-api.service && return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+wait_mcp() {
+  local headers="$1" code
+  for _ in $(seq 1 60); do
+    if code="$(curl --noproxy '*' -sS --max-time 3 -D "$headers" -o /dev/null -w '%{http_code}' \
+      -X POST http://127.0.0.1:8765/mcp \
+      -H 'Content-Type: application/json' \
+      -H 'Accept: application/json, text/event-stream' \
+      --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"oauth-deploy-check","version":"1"}}}' 2>/dev/null)" &&
+      [[ "$code" == 401 ]] && systemctl is-active --quiet personal-ai-mcp.service; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+restart_services() {
+  systemctl stop personal-ai-mcp.service || return 1
+  systemctl reset-failed personal-ai-api.service personal-ai-mcp.service || return 1
+  systemctl restart personal-ai-api.service || return 1
+  wait_api || return 1
+  systemctl start personal-ai-mcp.service || return 1
+  wait_mcp "$HEADERS"
+}
+
+HEADERS="$(mktemp)"
+trap 'rm -f -- "$HEADERS"' EXIT
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP="/var/backups/personal-ai/oauth-introspection-$STAMP"
 install -d -o root -g root -m 0700 "$BACKUP"
@@ -32,23 +71,26 @@ install -o root -g root -m 0600 "$MCP_TARGET/server.py" "$BACKUP/server.py"
 
 rollback() {
   if [[ -f "$BACKUP/oauth_introspection.absent" ]]; then
-    rm -f -- "$TARGET/oauth_introspection.py"
+    rm -f -- "$TARGET/oauth_introspection.py" || return 1
   else
-    install -o root -g pai-api -m 0640 "$BACKUP/oauth_introspection.py" "$TARGET/oauth_introspection.py"
+    install -o root -g pai-api -m 0640 "$BACKUP/oauth_introspection.py" "$TARGET/oauth_introspection.py" || return 1
   fi
-  install -o root -g pai-api -m 0640 "$BACKUP/middleware.py" "$TARGET/middleware.py"
-  install -o root -g root -m 0644 "$BACKUP/server.py" "$MCP_TARGET/server.py"
-  install -o root -g pai-api -m 0640 "$BACKUP/api.env" "$API_ENV"
-  systemctl restart personal-ai-api.service || true
-  systemctl restart personal-ai-mcp.service || true
+  install -o root -g pai-api -m 0640 "$BACKUP/middleware.py" "$TARGET/middleware.py" || return 1
+  install -o root -g root -m 0644 "$BACKUP/server.py" "$MCP_TARGET/server.py" || return 1
+  install -o root -g pai-api -m 0640 "$BACKUP/api.env" "$API_ENV" || return 1
+  restart_services
 }
 
 rollback_on_error() {
   local status=$?
   trap - ERR
   set +e
-  rollback
-  echo "OAuth installation failed (exit $status); rollback attempted. Backup: $BACKUP" >&2
+  if rollback; then
+    echo "OAuth installation failed (exit $status); previous services restored. Backup: $BACKUP" >&2
+  else
+    echo "OAuth installation failed (exit $status); rollback verification FAILED. Backup: $BACKUP" >&2
+    echo "Inspect the API and MCP service journals before retrying." >&2
+  fi
   exit "$status"
 }
 trap rollback_on_error ERR
@@ -100,32 +142,14 @@ install -o root -g pai-api -m 0640 "$REPO/personal-ai-api/auth/middleware.py" "$
 install -o root -g root -m 0644 "$REPO/pai_mcp/server.py" "$MCP_TARGET/server.py"
 chown root:pai-api "$API_ENV"
 chmod 0640 "$API_ENV"
-systemctl restart personal-ai-api.service
-for _ in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:8000/health >/dev/null; then break; fi
-  sleep 1
-done
-curl -fsS http://127.0.0.1:8000/health >/dev/null || {
-  rollback
-  echo 'OAuth validator failed health check; the prior source and API environment were restored.' >&2
-  exit 1
+# Do not probe the MCP port until the service has actually bound it.
+restart_services || {
+  echo 'API or MCP failed readiness checks; inspect service journals.' >&2
+  false
 }
-if ! systemctl is-active --quiet personal-ai-api.service || ! systemctl restart personal-ai-mcp.service || ! systemctl is-active --quiet personal-ai-mcp.service; then
-  rollback
-  echo 'OAuth service restart failed; the prior source and API environment were restored.' >&2
-  exit 1
-fi
-HEADERS="$(mktemp)"
-trap 'python3 -c "import pathlib; pathlib.Path(\"$HEADERS\").unlink(missing_ok=True)"' EXIT
-MCP_STATUS="$(curl -sS -D "$HEADERS" -o /dev/null -w '%{http_code}' \
-  -X POST http://127.0.0.1:8765/mcp \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"oauth-deploy-check","version":"1"}}}')"
-if [[ "$MCP_STATUS" != '401' ]] || ! grep -qiF 'WWW-Authenticate: Bearer resource_metadata="https://relay-gcp.bchbenjamin.in/.well-known/oauth-protected-resource/pi/mcp/mcp"' "$HEADERS"; then
-  rollback
-  echo "OAuth MCP challenge verification failed (HTTP $MCP_STATUS); the prior source and API environment were restored." >&2
-  exit 1
+if ! grep -qiF 'WWW-Authenticate: Bearer resource_metadata="https://relay-gcp.bchbenjamin.in/.well-known/oauth-protected-resource/pi/mcp/mcp"' "$HEADERS"; then
+  echo 'OAuth MCP challenge missing after readiness check.' >&2
+  false
 fi
 trap - ERR
 python3 -c 'import pathlib; pathlib.Path("/home/bchbenjamin/.config/personal-ai/oauth-introspection.env").unlink(missing_ok=True)'
