@@ -1,0 +1,9 @@
+/var/log/device-access/*.log {
+    weekly
+    rotate 4
+    size 5M
+    compress
+    missingok
+    notifempty
+    create 0640 device-access device-access
+}

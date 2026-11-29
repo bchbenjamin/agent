@@ -1,0 +1,34 @@
+[Unit]
+Description=Cloudflare Tunnel for the independent private device-access relay
+Documentation=file:/opt/device-access/README.md
+Wants=network-online.target tailscaled.service device-access-proxy.service
+After=network-online.target tailscaled.service device-access-proxy.service
+ConditionPathExists=/etc/device-access/cloudflared.token
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=device-access
+Group=device-access
+WorkingDirectory=/var/lib/device-access
+ExecStartPre=/usr/bin/test -s /etc/device-access/cloudflared.token
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel --protocol http2 run --token-file /etc/device-access/cloudflared.token
+Restart=on-failure
+RestartSec=30s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/device-access
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=128M
+TasksMax=32
+SyslogIdentifier=device-access-cloudflared
+
+[Install]
+WantedBy=multi-user.target

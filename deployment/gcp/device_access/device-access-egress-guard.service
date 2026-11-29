@@ -1,0 +1,28 @@
+[Unit]
+Description=Enforce conservative monthly GCP Internet egress budget
+Documentation=file:/opt/device-access/README.md
+After=network-online.target tailscaled.service vnstat.service
+Wants=network-online.target tailscaled.service vnstat.service
+
+[Service]
+Type=oneshot
+Environment=EGRESS_WARN_BYTES=524288000
+Environment=EGRESS_CRITICAL_BYTES=734003200
+ExecStart=/usr/local/sbin/device-access-egress-guard
+User=root
+Group=root
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/device-access
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+MemoryMax=64M
+TasksMax=8
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=device-access-egress-guard
+
+[Install]
+WantedBy=multi-user.target

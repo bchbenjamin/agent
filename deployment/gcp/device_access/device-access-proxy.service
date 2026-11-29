@@ -1,0 +1,29 @@
+[Unit]
+Description=Private Tailscale device access reverse proxy
+Documentation=file:/opt/device-access/README.md
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+StartLimitIntervalSec=5min
+StartLimitBurst=8
+
+[Service]
+Type=simple
+User=device-access
+Group=device-access
+ExecStartPre=/usr/sbin/nginx -t -c /etc/device-access/nginx.conf
+ExecStart=/usr/sbin/nginx -g 'daemon off;' -c /etc/device-access/nginx.conf
+Restart=on-failure
+RestartSec=30s
+TimeoutStopSec=15s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/device-access /var/log/device-access
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryMax=64M
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target
