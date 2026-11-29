@@ -6,9 +6,12 @@ from fastapi import HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from control_plane.authentication.tokens import TokenManager
+from .oauth_introspection import OAuthIntrospectionUnavailable, introspect_oauth_token
 from control_plane.authorization.scopes import ScopeValidator
 
 token_manager = TokenManager()
+RESOURCE_METADATA = 'https://relay-gcp.bchbenjamin.in/.well-known/oauth-protected-resource/pi/mcp/mcp'
+BEARER_CHALLENGE = f'Bearer resource_metadata=\"{RESOURCE_METADATA}\"'
 security = HTTPBearer(auto_error=False)
 
 
@@ -19,14 +22,21 @@ def get_current_client(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Bearer token required",
-            headers={"WWW-Authenticate": "Bearer"},
+            headers={"WWW-Authenticate": BEARER_CHALLENGE},
         )
-    meta = token_manager.verify_token(credentials.credentials)
+    token = credentials.credentials
+    meta = token_manager.verify_token(token)
+    if meta:
+        return meta
+    try:
+        meta = introspect_oauth_token(token)
+    except OAuthIntrospectionUnavailable:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="OAuth authorization service unavailable") from None
     if not meta:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired Bearer token",
-            headers={"WWW-Authenticate": "Bearer"},
+            headers={"WWW-Authenticate": BEARER_CHALLENGE},
         )
     return meta
 

@@ -1,0 +1,38 @@
+[Unit]
+Description=Hermes centralized OAuth authorization service
+After=network-online.target tailscaled.service
+Wants=network-online.target
+Requires=tailscaled.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=hermes-auth
+Group=hermes-auth
+WorkingDirectory=/opt/hermes-auth
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=160
+EnvironmentFile=/etc/hermes-auth/hermes-auth.env
+ExecStart=/usr/bin/node /opt/hermes-auth/src/server.js
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=20s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=220M
+TasksMax=48
+UMask=0027
+ReadOnlyPaths=/opt/hermes-auth
+ReadOnlyPaths=/etc/hermes-auth
+ReadWritePaths=/var/lib/hermes-auth
+
+[Install]
+WantedBy=multi-user.target

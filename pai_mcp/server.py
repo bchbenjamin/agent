@@ -176,21 +176,29 @@ class PersonalAIBearerMiddleware(BaseHTTPMiddleware):
     """Authenticate incoming Streamable HTTP MCP clients with API-issued tokens."""
 
     async def dispatch(self, request, call_next):
+        challenge = 'Bearer resource_metadata="https://relay-gcp.bchbenjamin.in/.well-known/oauth-protected-resource/pi/mcp/mcp"'
+        auth_headers = {"WWW-Authenticate": challenge}
         authorization = request.headers.get("authorization", "")
         if not authorization.startswith("Bearer "):
-            return JSONResponse({"error": "Bearer token required"}, status_code=401)
+            return JSONResponse({"error": "Bearer token required"}, status_code=401, headers=auth_headers)
         token = authorization[7:].strip()
         if not token:
-            return JSONResponse({"error": "Bearer token required"}, status_code=401)
+            return JSONResponse({"error": "Bearer token required"}, status_code=401, headers=auth_headers)
         try:
             async with httpx.AsyncClient(timeout=8, trust_env=HTTP_TRUST_ENV) as client:
                 response = await client.get(
                     f"{API_URL}/v1/auth/me",
                     headers={"Authorization": f"Bearer {token}"},
                 )
+            if response.status_code == 503:
+                return JSONResponse(
+                    {"error": "Personal AI authorization service unavailable"},
+                    status_code=503,
+                )
             if response.status_code != 200:
                 return JSONResponse(
-                    {"error": "Invalid Personal AI API credential"}, status_code=401
+                    {"error": "Invalid Personal AI API credential"}, status_code=401,
+                    headers=auth_headers,
                 )
         except httpx.HTTPError:
             return JSONResponse(
