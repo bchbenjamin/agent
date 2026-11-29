@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the prepared OAuth resource-server validator on the existing Pi API.
 # Run once as: sudo bash ~/personal-ai-infrastructure/deployment/install/install-pi-oauth-introspection.sh
-set -euo pipefail
+set -Eeuo pipefail
 
 [[ "$(id -u)" -eq 0 ]] || { echo 'Run through sudo from the bchbenjamin account.' >&2; exit 1; }
 [[ "${SUDO_USER:-}" == 'bchbenjamin' ]] || { echo 'Expected SUDO_USER=bchbenjamin.' >&2; exit 1; }
@@ -21,18 +21,37 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP="/var/backups/personal-ai/oauth-introspection-$STAMP"
 install -d -o root -g root -m 0700 "$BACKUP"
 install -o root -g root -m 0600 "$API_ENV" "$BACKUP/api.env"
-install -o root -g root -m 0600 "$TARGET/oauth_introspection.py" "$BACKUP/oauth_introspection.py"
+# A first installation has no validator to back up.
+if [[ -e "$TARGET/oauth_introspection.py" ]]; then
+  install -o root -g root -m 0600 "$TARGET/oauth_introspection.py" "$BACKUP/oauth_introspection.py"
+else
+  touch "$BACKUP/oauth_introspection.absent"
+fi
 install -o root -g root -m 0600 "$TARGET/middleware.py" "$BACKUP/middleware.py"
 install -o root -g root -m 0600 "$MCP_TARGET/server.py" "$BACKUP/server.py"
 
 rollback() {
-  install -o root -g pai-api -m 0640 "$BACKUP/oauth_introspection.py" "$TARGET/oauth_introspection.py"
+  if [[ -f "$BACKUP/oauth_introspection.absent" ]]; then
+    rm -f -- "$TARGET/oauth_introspection.py"
+  else
+    install -o root -g pai-api -m 0640 "$BACKUP/oauth_introspection.py" "$TARGET/oauth_introspection.py"
+  fi
   install -o root -g pai-api -m 0640 "$BACKUP/middleware.py" "$TARGET/middleware.py"
   install -o root -g root -m 0644 "$BACKUP/server.py" "$MCP_TARGET/server.py"
   install -o root -g pai-api -m 0640 "$BACKUP/api.env" "$API_ENV"
   systemctl restart personal-ai-api.service || true
   systemctl restart personal-ai-mcp.service || true
 }
+
+rollback_on_error() {
+  local status=$?
+  trap - ERR
+  set +e
+  rollback
+  echo "OAuth installation failed (exit $status); rollback attempted. Backup: $BACKUP" >&2
+  exit "$status"
+}
+trap rollback_on_error ERR
 
 python3 - "$HANDOFF" "$API_ENV" <<'PY'
 from pathlib import Path
@@ -108,5 +127,6 @@ if [[ "$MCP_STATUS" != '401' ]] || ! grep -qiF 'WWW-Authenticate: Bearer resourc
   echo "OAuth MCP challenge verification failed (HTTP $MCP_STATUS); the prior source and API environment were restored." >&2
   exit 1
 fi
+trap - ERR
 python3 -c 'import pathlib; pathlib.Path("/home/bchbenjamin/.config/personal-ai/oauth-introspection.env").unlink(missing_ok=True)'
 echo "OAuth resource-server validator installed; API healthy; backup: $BACKUP"
