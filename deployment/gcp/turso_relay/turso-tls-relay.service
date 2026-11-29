@@ -1,0 +1,28 @@
+[Unit]
+Description=Restricted end-to-end TLS relay for the GCP AI Gateway's Turso database
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/lib/ai-gateway-turso-relay
+ExecStart=/usr/bin/python3 %h/.local/lib/ai-gateway-turso-relay/turso-tls-relay.py
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=15s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=32M
+TasksMax=16
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=default.target

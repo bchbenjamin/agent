@@ -1,0 +1,42 @@
+[Unit]
+Description=Standalone AI inference gateway (Project A)
+Documentation=file:/opt/ai-gateway/README-deployment.md
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+StartLimitIntervalSec=1h
+StartLimitBurst=24
+
+[Service]
+Type=simple
+User=ai-gateway
+Group=ai-gateway
+WorkingDirectory=/opt/ai-gateway/current
+EnvironmentFile=/etc/ai-gateway/gateway.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/opt/ai-gateway/venv/bin/python -m deployment.gcp.ai_gateway.preflight
+ExecStart=/opt/ai-gateway/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 18082 --workers 1 --ws-max-size 4194304 --no-access-log
+Restart=on-failure
+RestartSec=60s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/ai-gateway
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryHigh=450M
+MemoryMax=650M
+TasksMax=128
+LimitNOFILE=4096
+SyslogIdentifier=ai-gateway
+
+[Install]
+WantedBy=multi-user.target

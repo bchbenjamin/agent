@@ -36,6 +36,13 @@ fi
 install -d -o root -g device-access -m 0750 /etc/device-access
 install -d -o device-access -g device-access -m 0750 /var/log/device-access /var/lib/device-access
 install -o root -g device-access -m 0640 "$SCRIPT_DIR/nginx.conf" /etc/device-access/nginx.conf
+if [[ -f "$SCRIPT_DIR/../ai_gateway/gateway-staging.nginx.conf" ]]; then
+  install -o root -g device-access -m 0640 "$SCRIPT_DIR/../ai_gateway/gateway-staging.nginx.conf" /etc/device-access/ai-gateway-staging.conf
+elif [[ ! -e /etc/device-access/ai-gateway-staging.conf ]]; then
+  # Keep the standalone device relay installable when its optional Gateway
+  # staging snippet was not included in the transferred bundle.
+  install -o root -g device-access -m 0640 /dev/null /etc/device-access/ai-gateway-staging.conf
+fi
 python3 - "$TAILSCALE_IP" /etc/device-access/nginx.conf <<'PY'
 from pathlib import Path
 import sys
