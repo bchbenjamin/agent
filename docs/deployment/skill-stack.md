@@ -46,6 +46,13 @@ No new Pi background process or package dependency is introduced.
 ## Deployment and updates
 
 Native Hermes discovers the adapter directories in ~/.hermes-pi/skills.
+Live acceptance on pi5 confirmed all 15 registered skill entry files match
+the reviewed repository bytes, no conflicts, and all 15 are enabled in the
+canonical native profile (including the existing Unslop skill). The 14 new
+adapters add no services; AWARESPAN and Personal AI services remained active.
+Available RAM was 2258 MiB after installation. Twenty-two targeted registry
+and MCP regression tests passed. This is skill discovery, not validation of
+every upstream workflow.
 The external read_shared_skill tool now supports all registered skill IDs,
 under context:read with bounded reads and path checks, but the protected
 external MCP deployment still needs its authorized upgrade. Existing
