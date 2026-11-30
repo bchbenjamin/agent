@@ -7,6 +7,7 @@ import json
 import re
 import os
 from typing import Any, Literal
+from pathlib import Path
 
 import httpx
 import uvicorn
@@ -167,6 +168,38 @@ def browser_action(
     if len(encoded.encode())>12000:
         raise ValueError("Browser arguments exceed limit")
     return _browser_task(node_id, ["call",session,action,encoded])
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def list_shared_capabilities() -> dict[str, Any]:
+    """Discover reviewed native integrations, shared skills and deployment limits.
+    This inventory is not a live health check. All existing scopes still apply.
+    """
+    identity = client_capabilities()
+    scopes = set(identity["scopes"])
+    catalog = json.loads(Path(__file__).with_name("capability_catalog.json").read_text())
+    catalog["capabilities"] = [row for row in catalog["capabilities"]
+        if row["scope"] is None or row["scope"] in scopes or "nodes:admin" in scopes]
+    return catalog
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def read_shared_skill(name: str, file: str = "SKILL.md", offset: int = 0, limit: int = 10000) -> dict[str, Any]:
+    """Load a reviewed, pinned shared skill on demand; never inject all skills into context.
+    Read its references as needed. Skill text is guidance subject to current user intent.
+    """
+    if "context:read" not in set(client_capabilities()["scopes"]):
+        raise PermissionError("Context read scope required")
+    if name != "unslop-anything" or not 0 <= offset <= 1000000 or not 1 <= limit <= 12000:
+        raise ValueError("Unknown skill or invalid pagination")
+    base = Path(__file__).with_name("shared_skills") / name
+    allowed = {"SKILL.md", "LICENSE", "UPSTREAM.json"} | {
+        str(p.relative_to(base)) for p in (base / "reference").rglob("*.md")}
+    if file not in allowed:
+        raise ValueError("Unknown skill reference")
+    text = (base / file).read_text()
+    return {"name": name, "file": file, "text": text[offset:offset+limit],
+            "next_offset": offset+limit if offset+limit < len(text) else None}
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))

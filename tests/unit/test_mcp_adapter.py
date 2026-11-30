@@ -44,6 +44,8 @@ def test_official_mcp_server_registers_expected_tools():
         "browser_start",
         "browser_fetch",
         "browser_action",
+        "list_shared_capabilities",
+        "read_shared_skill",
         "get_task",
         "query_context",
         "client_capabilities",
