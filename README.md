@@ -9,8 +9,8 @@ The design has two isolated layers:
 1. **AI Gateway — https://ai.bchbenjamin.in**: model inference and provider routing only. It has no access to personal files, credentials, messages, memory, devices or node-management APIs.
 2. **Personal AI — Layer 2**:
    - https://hermes.bchbenjamin.in: Morphic chat UI.
-   - https://ai.bchbenjamin.in/_ingress/http/api: authenticated Hermes API and Personal AI control plane relay.
-   - https://ai.bchbenjamin.in/_ingress/http/mcp/mcp: authenticated MCP Streamable HTTP relay.
+   - https://relay-gcp.bchbenjamin.in/pi/api/: authenticated Hermes API and Personal AI control plane relay.
+   - https://relay-gcp.bchbenjamin.in/pi/mcp/mcp: OAuth-authenticated MCP Streamable HTTP relay.
 
 Hermes is the agent runtime; the Personal AI API holds the shared context index and task state. Pi 5 is the current primary node; Simular Box is auxiliary execution/browser space; Redmi is planned native Termux inference only. Oracle is the future Layer 2 host.
 
@@ -56,7 +56,7 @@ All endpoints except /health require authentication unless they are explicitly n
 | POST | /v1/context/remember | Save owner-confirmed shared context with client provenance |
 | GET | /v1/context/documents/{document_id} | Read a paginated indexed record |
 
-Supported task operations: exec (argv, no shell), shell (explicit approval required), service_status, and service_restart (approval required). Beeper and computer-use remain first-class local Hermes MCP integrations; the Personal AI node agent does not impersonate or replace their upstream MCP servers.
+Supported task operations: exec, shell, service_status, and service_restart. Ordinary exec and shell tasks are preauthorized for the owner-bound trusted OAuth client; other clients and high-impact operations retain approval requirements. Beeper and computer-use remain first-class local Hermes MCP integrations; the Personal AI node agent does not impersonate or replace their upstream MCP servers.
 
 ## Security model
 
@@ -66,7 +66,7 @@ Supported task operations: exec (argv, no shell), shell (explicit approval requi
 - Context indexing uses a separate context:write token and an explicit root allowlist.
 - Node tokens are random, stored as hashes and returned only once at enrollment.
 - The daemon runs as a dedicated pai-agent account; task processes run as bchbenjamin through the fixed helper, never as root.
-- Normal command execution uses argv with shell=False; explicit shell and sensitive commands require a separate approval.
+- Normal command execution uses argv with shell=False. The owner-bound trusted client can also run ordinary shell tasks; sensitive operations and root escalation remain protected. See the [trusted execution policy](docs/security/trusted-chatgpt-execution.md).
 - The root-owned helper accepts only fixed systemd actions or execution as the normal bchbenjamin user. It is not a general-purpose root command runner; node credentials remain inaccessible to task processes.
 - MCP HTTP requests must carry an API-issued Bearer token. MCP forwards that token to the API; authorization is not duplicated in the adapter.
 - Audit events are hash-chained and persisted with the operational database.
@@ -132,15 +132,15 @@ The script installs API, MCP and node-agent systemd services, a restricted syste
 
 - [Current configuration, live-verification limits and reboot checks](docs/deployment/current-state.md)
 - [Pi deployment and recovery](docs/deployment/pi5-runbook.md)
+- [Enroll a Linux laptop or other Linux worker](docs/deployment/linux-worker.md)
+- [Pi resource policy: Chrome, Beeper and AWARESPAN](docs/deployment/pi-resource-policy.md)
 - [External-brain MCP and client setup](docs/deployment/external-brain-mcp.md)
 - [Client provisioning](deployment/clients/README.md)
 - [Oracle migration: portable core installer, backups, cutover and rollback](docs/deployment/oracle-migration.md)
 - [SSD-less Pi recovery and credential restoration](docs/deployment/ssdless-recovery.md)
 - [Native Termux Redmi inference node](nodes/redmi/README.md)
 
-The current source exposes 13 MCP tools. The owner reported running the Pi
-upgrade; authenticated production discovery, full integration acceptance and
-reboot recovery still require verification. Oracle has not been provisioned.
+The deployed MCP exposes 13 tools. Authenticated ChatGPT discovery, ordinary terminal execution, and Beeper account retrieval have been independently verified. Full reboot acceptance and Linux laptop enrollment remain unverified. Oracle has not been provisioned.
 The portable Oracle installer covers API/MCP core and control-plane state
 restore, not the complete native Hermes runtime or remote desktop federation.
 No private operational data, raw tokens or encryption keys belong in Git.
