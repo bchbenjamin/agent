@@ -85,7 +85,8 @@ class SQLiteStore:
               payload_json TEXT NOT NULL, required_scope TEXT NOT NULL, client_id TEXT NOT NULL,
               user_identity TEXT NOT NULL, status TEXT NOT NULL, requires_approval INTEGER NOT NULL,
               approved INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-              result_json TEXT, claimed_at TEXT, completed_at TEXT, error TEXT
+              result_json TEXT, claimed_at TEXT, completed_at TEXT, error TEXT,
+              trusted_execution INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_tasks_queue ON tasks(target_node, status, created_at);
             CREATE TABLE IF NOT EXISTS audit_events (
@@ -100,6 +101,19 @@ class SQLiteStore:
               source TEXT NOT NULL, updated_at TEXT NOT NULL
             );
             """)
+            task_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "trusted_execution" not in task_columns:
+                try:
+                    db.execute(
+                        "ALTER TABLE tasks ADD COLUMN trusted_execution INTEGER NOT NULL DEFAULT 0"
+                    )
+                except sqlite3.OperationalError as exc:
+                    # Another service process may complete this additive migration
+                    # at the same time. Accept only that exact benign race.
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         if self.path != ":memory:" and os.path.exists(self.path):
             os.chmod(self.path, 0o600)
 
@@ -275,8 +289,8 @@ class SQLiteStore:
         with self.connect() as db:
             db.execute(
                 """INSERT INTO tasks(task_id,target_node,operation,payload_json,required_scope,client_id,
-                   user_identity,status,requires_approval,approved,created_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   user_identity,status,requires_approval,approved,created_at,updated_at,trusted_execution)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     task["task_id"],
                     task["target_node"],
@@ -290,6 +304,7 @@ class SQLiteStore:
                     int(task.get("approved", False)),
                     now,
                     now,
+                    int(task.get("trusted_execution", False)),
                 ),
             )
 
@@ -315,6 +330,7 @@ class SQLiteStore:
         d["result"] = json.loads(d.pop("result_json")) if d.get("result_json") else None
         d["requires_approval"] = bool(d["requires_approval"])
         d["approved"] = bool(d["approved"])
+        d["trusted_execution"] = bool(d.get("trusted_execution", False))
         return d
 
     def approve_task(self, task_id: str) -> bool:

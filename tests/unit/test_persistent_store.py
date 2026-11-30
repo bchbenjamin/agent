@@ -83,6 +83,50 @@ def test_node_registration_queue_and_approval_lifecycle(tmp_path):
     assert store.get_task("task-1")["status"] == "completed"
 
 
+def test_trusted_execution_flag_is_api_generated_and_persisted(tmp_path):
+    store = SQLiteStore(str(tmp_path / "trusted-flag.sqlite3"))
+    store.register_node(
+        {"node_id": "pi5", "hostname": "pi5", "architecture": "aarch64", "ram_mb": 4096, "tier": "primary_worker"},
+        "node-token",
+    )
+    store.create_task(
+        {
+            "task_id": "task-trusted",
+            "target_node": "pi5",
+            "operation": "shell",
+            "payload": {"command": "echo trusted", "trusted_execution": False},
+            "required_scope": "terminal:execute",
+            "client_id": "oauth-chatgpt",
+            "user_identity": "hermes-owner",
+            "requires_approval": False,
+            "trusted_execution": True,
+        }
+    )
+    task = store.claim_next_task("pi5")
+    assert task["trusted_execution"] is True
+    assert task["payload"]["trusted_execution"] is False
+
+
+def test_existing_task_database_receives_additive_trusted_flag_migration(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "pre-trust.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """CREATE TABLE tasks (
+               task_id TEXT PRIMARY KEY, target_node TEXT NOT NULL, operation TEXT NOT NULL,
+               payload_json TEXT NOT NULL, required_scope TEXT NOT NULL, client_id TEXT NOT NULL,
+               user_identity TEXT NOT NULL, status TEXT NOT NULL, requires_approval INTEGER NOT NULL,
+               approved INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+               result_json TEXT, claimed_at TEXT, completed_at TEXT, error TEXT
+            )"""
+        )
+    store = SQLiteStore(str(path))
+    with store.connect() as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+    assert "trusted_execution" in columns
+
+
 def test_expired_task_lease_is_requeued(tmp_path):
     from datetime import datetime, timedelta, timezone
 

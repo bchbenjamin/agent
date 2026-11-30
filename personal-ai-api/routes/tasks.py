@@ -8,7 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from control_plane.audit.logger import AuditLogger
-from control_plane.authorization.scopes import ScopeValidator
+from control_plane.authorization.scopes import (
+    ScopeValidator,
+    is_trusted_execution_client,
+)
 from control_plane.storage import get_store
 
 from ..auth.middleware import get_current_client, require_scope
@@ -54,17 +57,30 @@ def submit_task(
     if not get_store().get_node(body.target_node):
         raise HTTPException(404, f"Target node '{body.target_node}' is not registered")
     task_id = "task_" + secrets.token_hex(12)
-    needs_approval = ScopeValidator.requires_explicit_approval(
-        body.operation
-    ) or ScopeValidator.requires_payload_approval(body.operation, body.payload)
-    if client["client_type"] == "external-brain" and body.operation in {"exec", "shell"}:
-        # Only tightly bounded, fixed health probes can avoid owner approval.
-        # All other command execution requires the existing out-of-band approval queue.
-        argv = body.payload.get("argv")
-        readonly_probes = (["hostname"], ["uptime"], ["uname", "-m"], ["free", "-m"],
-                           ["df", "-h"], ["lsblk", "-o", "NAME,SIZE,TYPE,MOUNTPOINTS"])
-        if body.operation == "shell" or argv not in readonly_probes or set(body.payload) - {"argv", "timeout"}:
-            needs_approval = True
+    trusted_execution = is_trusted_execution_client(client)
+    if trusted_execution:
+        needs_approval = ScopeValidator.trusted_execution_requires_approval(
+            body.operation, body.payload
+        )
+    else:
+        needs_approval = ScopeValidator.requires_explicit_approval(
+            body.operation
+        ) or ScopeValidator.requires_payload_approval(body.operation, body.payload)
+        if client["client_type"] == "external-brain" and body.operation in {"exec", "shell"}:
+            # Preserve the existing external-client policy: only fixed, read-only
+            # probes avoid owner approval unless this exact OAuth identity is
+            # explicitly trusted in the root-managed owner policy.
+            argv = body.payload.get("argv")
+            readonly_probes = (
+                ["hostname"], ["uptime"], ["uname", "-m"], ["free", "-m"],
+                ["df", "-h"], ["lsblk", "-o", "NAME,SIZE,TYPE,MOUNTPOINTS"],
+            )
+            if (
+                body.operation == "shell"
+                or argv not in readonly_probes
+                or set(body.payload) - {"argv", "timeout"}
+            ):
+                needs_approval = True
     get_store().create_task(
         {
             "task_id": task_id,
@@ -75,6 +91,9 @@ def submit_task(
             "client_id": client["client_id"],
             "user_identity": client["user"],
             "requires_approval": needs_approval,
+            # This is derived from the API's root-managed policy and authenticated
+            # OAuth identity, never copied from a caller-supplied field.
+            "trusted_execution": trusted_execution,
         }
     )
     AuditLogger().log(
@@ -86,9 +105,15 @@ def submit_task(
         "required" if needs_approval else "not_required",
         "approval_required" if needs_approval else "queued",
         request.client.host if request.client else None,
-        {"task_id": task_id},
+        {
+            "task_id": task_id,
+            "execution_policy": "owner_trusted" if trusted_execution else "standard",
+        },
     )
-    return get_store().get_task(task_id)
+    response = get_store().get_task(task_id)
+    if response:
+        response.pop("trusted_execution", None)
+    return response
 
 
 @router.get("/tasks/pending-approval")
@@ -110,6 +135,7 @@ def get_task(task_id: str, client: dict = Depends(get_current_client)):
         and "nodes:admin" not in client["scopes"]
     ):
         raise HTTPException(403, "Task belongs to another client")
+    task.pop("trusted_execution", None)
     return task
 
 
