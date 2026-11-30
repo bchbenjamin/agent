@@ -39,3 +39,5 @@ The script prints backup paths and service status only. It never displays OAuth 
 ## Revoke
 
 Revoke the ChatGPT OAuth client using the centralized OAuth owner controls, then remove its matching entry from `/etc/personal-ai/trusted-execution-clients.json` and restart `personal-ai-api.service`. This removes the owner-side trust binding; token revocation independently prevents further task submissions. Do not add `tasks:approve` or `nodes:admin` to the external client.
+
+For exact MCP operation and payload examples, see [the task contract](../deployment/external-brain-mcp.md#terminal-task-contract).

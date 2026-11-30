@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import os
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import uvicorn
@@ -70,11 +70,50 @@ def get_node_status(node_id: str) -> dict[str, Any]:
     return _api("GET", f"/v1/nodes/{quote(node_id, safe='')}")
 
 
+def _validate_task_payload(operation: str, payload: dict[str, Any]) -> None:
+    """Reject incorrect tool arguments before forwarding; API remains authority."""
+    if operation not in {"exec", "shell", "service_status", "service_restart"}:
+        raise ValueError("operation must be exec, shell, service_status or service_restart")
+    if "timeout" in payload:
+        timeout = payload["timeout"]
+        if type(timeout) is not int or not 1 <= timeout <= 120:
+            raise ValueError("payload.timeout must be an integer from 1 to 120 seconds")
+    if operation == "exec":
+        argv = payload.get("argv")
+        if not (
+            isinstance(argv, list) and argv and isinstance(argv[0], str)
+            and argv[0].strip() and all(isinstance(x, str) and "\x00" not in x for x in argv)
+            and len(argv) <= 128 and sum(map(len, argv)) <= 16384
+        ):
+            # Retain compatibility with the runner's legacy string argv.
+            if not isinstance(argv, str) or not argv.strip() or len(argv) > 16384 or "\x00" in argv:
+                raise ValueError('exec requires payload.argv, e.g. {"argv":["hostname"],"timeout":10}; for shell syntax use shell')
+    elif operation == "shell":
+        command = payload.get("command")
+        if not isinstance(command, str) or not command.strip() or len(command) > 16384 or "\x00" in command:
+            raise ValueError('shell requires payload.command, e.g. {"command":"pwd; ls","timeout":30}')
+    else:
+        service = payload.get("service")
+        if not isinstance(service, str) or not service.strip():
+            raise ValueError('service operations require payload.service')
+
+
 @server.tool()
 def submit_task(
-    node_id: str, operation: str, payload: dict[str, Any]
+    node_id: str,
+    operation: Literal["exec", "shell", "service_status", "service_restart"],
+    payload: dict[str, Any],
 ) -> dict[str, Any]:
-    """Submit a node task. Destructive operations return approval_required until approved."""
+    """Submit an authenticated task to a registered node (for example pi5).
+
+    exec: {"argv": ["hostname"], "timeout": 10}; no shell parsing of arrays.
+    shell: {"command": "pwd; ls", "timeout": 30}; for pipelines and shell syntax.
+    service_status / service_restart: {"service": "example.service"}.
+    Timeout is seconds (1–120). Use exact operation names; terminal:execute
+    is a scope, not an operation. Poll get_task(task_id) after acceptance.
+    High-impact tasks retain independent owner approval.
+    """
+    _validate_task_payload(operation, payload)
     return _api(
         "POST",
         "/v1/tasks",
