@@ -1,0 +1,9 @@
+{
+  "name": "taste-skill",
+  "repository": "https://github.com/Leonxlnx/taste-skill",
+  "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
+  "source": "skills/taste-skill/SKILL.md",
+  "license": "MIT",
+  "mode": "curated-text-adapter",
+  "runtime": "not-installed"
+}

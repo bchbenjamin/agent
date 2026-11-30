@@ -28,3 +28,20 @@ def test_skill_scope(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":[]})
     with pytest.raises(PermissionError):
         m.read_shared_skill("unslop-anything")
+
+def test_all_registered_skills_have_pinned_files(monkeypatch):
+    monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read"]})
+    rows=json.loads((ROOT/"pai_mcp/capability_catalog.json").read_text())["capabilities"]
+    skills=[r["id"] for r in rows if r["kind"]=="skill"]
+    assert len(skills)==15
+    for name in skills:
+        data=m.read_shared_skill(name)
+        assert data["text"].startswith("---")
+        info=json.loads(m.read_shared_skill(name,"UPSTREAM.json")["text"])
+        assert len(info["commit"])==40
+        assert m.read_shared_skill(name,"LICENSE")["text"]
+        if name!="unslop-anything":
+            assert m.read_shared_skill(name,"reference/upstream.md",limit=500)["text"]
+            assert "hooks:" not in data["text"].split("---")[1]
+    with pytest.raises(ValueError):
+        m.read_shared_skill("awesome-claude-skills")

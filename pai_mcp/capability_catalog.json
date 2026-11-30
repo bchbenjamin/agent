@@ -115,6 +115,185 @@
         "inference providers"
       ],
       "doc": "docs/deployment/current-state.md"
+    },
+    {
+      "id": "addy-ci-cd",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "addy-documentation",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "addy-security",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "anthropic-webapp-testing",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/anthropics/skills@e4bb5d960d87",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "archify",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/tt-a1i/archify@f52dc31789b8",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "graphify",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/Graphify-Labs/graphify@5d962d2da8a9",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "matt-architecture",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/mattpocock/skills@adadb05629fd",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "matt-debug",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/mattpocock/skills@adadb05629fd",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "ponytail",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/DietrichGebert/ponytail@ebd8654c2c62",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "superpowers-planning",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/obra/superpowers@22f0b463e7a5",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "superpowers-tdd",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/obra/superpowers@22f0b463e7a5",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "superpowers-verification",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/obra/superpowers@22f0b463e7a5",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "taste-skill",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/Leonxlnx/taste-skill@952435f63ace",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "curated native guidance; external reader staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@8dcc92c1970f",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "awesome-claude-skills",
+      "kind": "reference-catalog",
+      "scope": "context:read",
+      "access": "upstream discovery reference only",
+      "state": "reference-only",
+      "dependencies": [
+        "https://github.com/ComposioHQ/awesome-claude-skills@be2a406907dbc61b73e6827ded415c96139d13a2"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
     }
   ]
 }

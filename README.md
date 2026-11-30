@@ -148,3 +148,5 @@ The deployed MCP exposes 13 tools. Authenticated ChatGPT discovery, ordinary ter
 The portable Oracle installer covers API/MCP core and control-plane state
 restore, not the complete native Hermes runtime or remote desktop federation.
 No private operational data, raw tokens or encryption keys belong in Git.
+
+- [Curated shared skill stack](docs/deployment/skill-stack.md)

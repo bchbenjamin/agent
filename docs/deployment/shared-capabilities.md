@@ -56,3 +56,5 @@ running upstream tests and checking compatibility. Never blindly execute
 remote skill installers. Update this runbook and the catalog during
 integration changes. Keep operational secrets in the existing protected
 configuration rather than documentation, index, skill files or memory.
+
+See [curated skill stack](skill-stack.md) for additional pinned skills and runtime limitations.

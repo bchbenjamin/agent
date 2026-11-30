@@ -1,0 +1,9 @@
+{
+  "name": "ui-ux-pro-max",
+  "repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+  "commit": "8dcc92c1970fa40d204dcdcce42bda9862371501",
+  "source": ".claude/skills/ui-ux-pro-max/SKILL.md",
+  "license": "MIT",
+  "mode": "curated-text-adapter",
+  "runtime": "not-installed"
+}

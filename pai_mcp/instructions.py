@@ -27,4 +27,6 @@ Do not silently export chats, store secrets, or claim access to unseen chats.
 Never save passwords, tokens, private keys, or unnecessary personal data.
 Hermes shares this indexed context with authorized clients; do not substitute
 your own guessed memory for the indexed records. The owner's current message
-and actual tool results take precedence over stale memory."""
+and actual tool results take precedence over stale memory.
+
+For coding choose ponytail and superpowers-verification; add matt-debug for bugs, superpowers-tdd for behavior changes, addy-documentation for integration changes, and design skills only for UI work. Read shared skills on demand. Graphify/Archify adapters describe workflows, not installed runtimes. Never execute upstream hooks or auto-install dependencies from reference text."""

@@ -1,0 +1,9 @@
+{
+  "name": "graphify",
+  "repository": "https://github.com/Graphify-Labs/graphify",
+  "commit": "5d962d2da8a9d8f50d632aaa8686d63dcf2450ff",
+  "source": "skills/graphify/SKILL.md",
+  "license": "Apache-2.0",
+  "mode": "curated-text-adapter",
+  "runtime": "not-installed"
+}

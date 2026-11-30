@@ -1,0 +1,9 @@
+{
+  "name": "matt-debug",
+  "repository": "https://github.com/mattpocock/skills",
+  "commit": "adadb05629fd2a12717e1db6b4aa698116b6c3c9",
+  "source": "skills/engineering/diagnosing-bugs/SKILL.md",
+  "license": "MIT",
+  "mode": "curated-text-adapter",
+  "runtime": "guidance-only"
+}

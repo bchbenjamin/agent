@@ -190,14 +190,17 @@ def read_shared_skill(name: str, file: str = "SKILL.md", offset: int = 0, limit:
     """
     if "context:read" not in set(client_capabilities()["scopes"]):
         raise PermissionError("Context read scope required")
-    if name != "unslop-anything" or not 0 <= offset <= 1000000 or not 1 <= limit <= 12000:
+    catalog = json.loads(Path(__file__).with_name("capability_catalog.json").read_text())
+    registered = {row["id"] for row in catalog["capabilities"] if row["kind"] == "skill"}
+    if name not in registered or not re.fullmatch(r"[a-z0-9-]+", name) or not 0 <= offset <= 1000000 or not 1 <= limit <= 12000:
         raise ValueError("Unknown skill or invalid pagination")
     base = Path(__file__).with_name("shared_skills") / name
-    allowed = {"SKILL.md", "LICENSE", "UPSTREAM.json"} | {
+    allowed = {"SKILL.md", "LICENSE", "LICENSE-MIT", "NOTICE", "UPSTREAM.json"} | {
         str(p.relative_to(base)) for p in (base / "reference").rglob("*.md")}
-    if file not in allowed:
+    target = base / file
+    if file not in allowed or not target.is_file() or not target.resolve().is_relative_to(base.resolve()):
         raise ValueError("Unknown skill reference")
-    text = (base / file).read_text()
+    text = target.read_text()
     return {"name": name, "file": file, "text": text[offset:offset+limit],
             "next_offset": offset+limit if offset+limit < len(text) else None}
 
