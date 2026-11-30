@@ -2,14 +2,119 @@
   "as_of": "2026-11-30",
   "description": "Reviewed inventory, not a live health report. Availability depends on the deployed version, node and caller scopes.",
   "capabilities": [
-    {"id":"personal_ai","kind":"native-mcp","access":"existing scoped Personal AI API/MCP","scope":"nodes:read","state":"live","dependencies":["Personal AI API","SQLite","OAuth","Tailscale relay"],"doc":"docs/deployment/external-brain-mcp.md"},
-    {"id":"shared_memory","kind":"native-mcp","access":"query_context / remember_context","scope":"context:read","state":"live","dependencies":["SQLite FTS index"],"doc":"docs/deployment/external-brain-mcp.md"},
-    {"id":"simular_box","kind":"native-mcp","access":"native Box MCP; external read-only allowlist and fixed health probes","scope":"box:read","state":"partial-federation","dependencies":["Simulax Box","upstream credential"],"doc":"docs/deployment/external-brain-mcp.md"},
-    {"id":"beeper","kind":"native-mcp","access":"headless CLI stdio on Pi; external adapter migration pending","scope":"beeper:read","state":"partial-federation","dependencies":["Beeper CLI 0.6.4","Beeper Server 4.3.366","user systemd"],"doc":"integrations/beeper/README.md"},
-    {"id":"computer-use-linux","kind":"native-mcp","access":"owner-local stdio; terminal path subject to scope","scope":"terminal:execute","state":"partial-wayland-support","dependencies":["computer-use-linux","Wayland","AT-SPI"],"doc":"docs/deployment/browser-control.md"},
-    {"id":"browser","kind":"node-tool","access":"hermes-browser via authorized exec; typed wrappers staged","scope":"terminal:execute","state":"http-navigation-blocked","dependencies":["Chrome ARM64","Python","user systemd"],"doc":"docs/deployment/browser-control.md"},
-    {"id":"knowledge","kind":"node-tool","access":"Nogon native MCP through owner-private Unix socket and authorized exec","scope":"terminal:execute","state":"live-index-search","dependencies":["Nogon 0.22.0","SQLite","user systemd"],"doc":"integrations/knowledge/README.md"},
-    {"id":"unslop-anything","kind":"skill","access":"native skill and shared skill reader (external server upgrade pending)","scope":"context:read","state":"source-ready","dependencies":["Unslop 3.3.1","Node >=18 for optional detector"],"doc":"docs/deployment/shared-capabilities.md"},
-    {"id":"ai-gateway","kind":"inference-provider","access":"separate Gateway API, not a device-control scope","scope":null,"state":"separate-service","dependencies":["LiteLLM","Turso","inference providers"],"doc":"docs/deployment/current-state.md"}
+    {
+      "id": "personal_ai",
+      "kind": "native-mcp",
+      "access": "existing scoped Personal AI API/MCP",
+      "scope": "nodes:read",
+      "state": "live",
+      "dependencies": [
+        "Personal AI API",
+        "SQLite",
+        "OAuth",
+        "Tailscale relay"
+      ],
+      "doc": "docs/deployment/external-brain-mcp.md"
+    },
+    {
+      "id": "shared_memory",
+      "kind": "native-mcp",
+      "access": "query_context / remember_context",
+      "scope": "context:read",
+      "state": "live",
+      "dependencies": [
+        "SQLite FTS index"
+      ],
+      "doc": "docs/deployment/external-brain-mcp.md"
+    },
+    {
+      "id": "simular_box",
+      "kind": "native-mcp",
+      "access": "native Box MCP; external read-only allowlist and fixed health probes",
+      "scope": "box:read",
+      "state": "partial-federation",
+      "dependencies": [
+        "Simulax Box",
+        "upstream credential"
+      ],
+      "doc": "docs/deployment/external-brain-mcp.md"
+    },
+    {
+      "id": "beeper",
+      "kind": "native-mcp",
+      "access": "headless CLI stdio on Pi; external adapter migration pending",
+      "scope": "beeper:read",
+      "state": "partial-federation",
+      "dependencies": [
+        "Beeper CLI 0.6.4",
+        "Beeper Server 4.3.366",
+        "user systemd"
+      ],
+      "doc": "integrations/beeper/README.md"
+    },
+    {
+      "id": "computer-use-linux",
+      "kind": "native-mcp",
+      "access": "owner-local stdio; terminal path subject to scope",
+      "scope": "terminal:execute",
+      "state": "partial-wayland-support",
+      "dependencies": [
+        "computer-use-linux",
+        "Wayland",
+        "AT-SPI"
+      ],
+      "doc": "docs/deployment/browser-control.md"
+    },
+    {
+      "id": "browser",
+      "kind": "node-tool",
+      "access": "hermes-browser via authorized exec; typed wrappers staged",
+      "scope": "terminal:execute",
+      "state": "http-navigation-blocked",
+      "dependencies": [
+        "Chrome ARM64",
+        "Python",
+        "user systemd"
+      ],
+      "doc": "docs/deployment/browser-control.md"
+    },
+    {
+      "id": "knowledge",
+      "kind": "node-tool",
+      "access": "Nogon native MCP through owner-private Unix socket and authorized exec",
+      "scope": "terminal:execute",
+      "state": "live-index-search",
+      "dependencies": [
+        "Nogon 0.22.0",
+        "SQLite",
+        "user systemd"
+      ],
+      "doc": "integrations/knowledge/README.md"
+    },
+    {
+      "id": "unslop-anything",
+      "kind": "skill",
+      "access": "native skill installed and discovery verified; external shared skill reader staged",
+      "scope": "context:read",
+      "state": "native-enabled-external-staged",
+      "dependencies": [
+        "Unslop 3.3.1",
+        "Node >=18 for optional detector"
+      ],
+      "doc": "docs/deployment/shared-capabilities.md"
+    },
+    {
+      "id": "ai-gateway",
+      "kind": "inference-provider",
+      "access": "separate Gateway API, not a device-control scope",
+      "scope": null,
+      "state": "separate-service",
+      "dependencies": [
+        "LiteLLM",
+        "Turso",
+        "inference providers"
+      ],
+      "doc": "docs/deployment/current-state.md"
+    }
   ]
 }

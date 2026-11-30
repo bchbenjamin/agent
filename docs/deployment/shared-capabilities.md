@@ -33,6 +33,9 @@ Respect existing project DESIGN.md and functionality; only use the design
 skill for relevant UI/UX tasks. Load SKILL.md and matching reference files
 on demand to avoid bloating unrelated model contexts.
 
+Native skill installed on pi5 and verified enabled by the canonical profile
+on 2026-11-30; installed SKILL.md matches the vendored bytes.
+
 Native skill installation as the owner:
 ```sh
 install -d -m 700 ~/.hermes-pi/skills/unslop-anything
@@ -40,7 +43,7 @@ cp -a pai_mcp/shared_skills/unslop-anything/. ~/.hermes-pi/skills/unslop-anythin
 ```
 
 Cloud clients can use list_shared_capabilities and read_shared_skill after
-the root-managed MCP package is upgraded. The latter restricts access to
+the root-managed MCP package is upgraded (including the catalog and skill data files). The latter restricts access to
 reviewed files and bounded pages under context:read. Before that upgrade,
 the owner's existing terminal task path can read the installed skill files;
 shared memory provides the discovery information. The skill does not change

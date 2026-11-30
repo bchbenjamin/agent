@@ -84,6 +84,12 @@ install -D -o root -g root -m 0644 "$REPO/pai_mcp/adapter.py" "$INSTALL/pai_mcp/
 install -D -o root -g root -m 0644 "$REPO/pai_mcp/instructions.py" "$INSTALL/pai_mcp/instructions.py"
 install -D -o root -g root -m 0644 "$REPO/pai_mcp/integrations.py" "$INSTALL/pai_mcp/integrations.py"
 install -D -o root -g root -m 0644 "$REPO/pai_mcp/hermes_sessions.py" "$INSTALL/pai_mcp/hermes_sessions.py"
+# Install the pinned capability inventory and reviewed skill files with the server.
+install -D -o root -g root -m 0644 "$REPO/pai_mcp/capability_catalog.json" "$INSTALL/pai_mcp/capability_catalog.json"
+while IFS= read -r -d '' file; do
+    relative="${file#"$REPO"/pai_mcp/}"
+    install -D -o root -g root -m 0644 "$file" "$INSTALL/pai_mcp/$relative"
+done < <(find "$REPO/pai_mcp/shared_skills" -type f -print0)
 install -D -o root -g root -m 0644 "$REPO/pai_mcp/server.py" "$INSTALL/pai_mcp/server.py"
 systemctl daemon-reload
 echo "Installed reviewed source files into $INSTALL"
