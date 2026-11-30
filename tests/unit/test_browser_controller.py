@@ -1,0 +1,48 @@
+from integrations.browser import controller as c
+from pai_mcp import server
+import pytest
+
+@pytest.mark.parametrize("url",["file:///etc/passwd","javascript:alert(1)","https://user:pass@example.com","data:text/html,a"])
+def test_url_restrictions(url):
+    with pytest.raises(ValueError):
+        c.check_url(url)
+
+def test_fetch_cleanup_on_failure(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(c,"start",lambda headed=False:{"session":"s"})
+    def request(session,op,args):
+        calls.append(op)
+        if op=="navigate":
+            raise RuntimeError("navigation failed")
+        return {"ok":True}
+    monkeypatch.setattr(c,"request",request)
+    with pytest.raises(RuntimeError):
+        c.fetch("https://example.com")
+    assert calls==["navigate","close"]
+
+def test_fetch_cleanup_success(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(c,"start",lambda headed=False:{"session":"s"})
+    def request(session,op,args):
+        calls.append(op)
+        return {"ok":True,"tab":"t"}
+    monkeypatch.setattr(c,"request",request)
+    assert c.fetch("https://example.com")["ok"]
+    assert calls==["navigate","snapshot","close"]
+
+def test_browser_mcp_forwards_through_existing_policy(monkeypatch):
+    monkeypatch.setattr(server,"submit_task",lambda node,op,payload:(node,op,payload))
+    node,op,payload=server.browser_action("pi5","a"*24,"close",{})
+    assert node=="pi5" and op=="exec"
+    assert payload["argv"][-3:]==["a"*24,"close","{}"]
+    with pytest.raises(ValueError):
+        server.browser_action("pi5","bad","close",{})
+
+def test_last_tab_closes_session(monkeypatch):
+    class CDP:
+        def call(self,*args,**kwargs):
+            raise AssertionError("last tab should close by session shutdown")
+    b=c.Browser(CDP())
+    monkeypatch.setattr(b,"tab",lambda tab:"s")
+    monkeypatch.setattr(b,"tabs",lambda:[{"tab":"t"}])
+    assert b.action("close",{"tab":"t"})["session_closed"]

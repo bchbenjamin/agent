@@ -10,7 +10,6 @@ import json
 import os
 import re
 import select
-import signal
 import socket
 import socketserver
 import subprocess
@@ -199,6 +198,8 @@ class Browser:
             if tab is None:
                 return {"closed":True,"session_closed":True}
             self.tab(tab)
+            if len(self.tabs()) == 1:
+                return {"closed":True,"tabs":[],"session_closed":True}
             self.cdp.call("Target.closeTarget",{"targetId":tab})
             self.attached.pop(tab,None);self.worlds.pop(tab,None);self.snapshots.pop(tab,None)
             tabs=self.tabs()
@@ -307,6 +308,10 @@ def request(session, op, args):
 
 def start(headed=False):
     import secrets
+    memory = Path("/proc/meminfo").read_text()
+    available = re.search(r"^MemAvailable:\s+(\d+) kB", memory, re.MULTILINE)
+    if available and int(available.group(1)) < 1024 * 1024:
+        raise RuntimeError("Less than 1 GiB available; use a different worker")
     session=secrets.token_hex(12)
     # This is an ordinary owner-level application unit, not a privileged
     # service restart. No existing service or sandbox settings are changed.
@@ -327,17 +332,34 @@ def start(headed=False):
     raise RuntimeError("Chrome session did not become ready; inspect owner unit journal")
 
 
+def fetch(url, headed=False):
+    """One-shot read; close the entire owned session even when navigation fails."""
+    check_url(url)
+    session = start(headed)["session"]
+    try:
+        result = request(session, "navigate", {"url":url})
+        if not result.get("ok"):
+            return result
+        return request(session,"snapshot",{"tab":result["tab"]})
+    finally:
+        try:
+            request(session,"close",{})
+        except OSError:
+            pass
+
+
 def main():
     parser=argparse.ArgumentParser()
     sub=parser.add_subparsers(dest="cmd",required=True)
     p=sub.add_parser("start");p.add_argument("--headed",action="store_true")
+    p=sub.add_parser("fetch");p.add_argument("url");p.add_argument("--headed",action="store_true")
     p=sub.add_parser("serve");p.add_argument("session");p.add_argument("--headed",action="store_true")
     p=sub.add_parser("call");p.add_argument("session");p.add_argument("op",choices=["tabs","navigate","snapshot","click","type","screenshot","close"]);p.add_argument("args",nargs="?",default="{}")
     a=parser.parse_args()
     if a.cmd=="serve":
         serve(a.session,a.headed);return
     try:
-        out=start(a.headed) if a.cmd=="start" else request(a.session,a.op,json.loads(a.args))
+        out=start(a.headed) if a.cmd=="start" else fetch(a.url,a.headed) if a.cmd=="fetch" else request(a.session,a.op,json.loads(a.args))
         print(json.dumps(out,ensure_ascii=False))
         if not out.get("ok"):raise SystemExit(1)
     except Exception as e:

@@ -26,7 +26,10 @@ tabs, close them after each task, close agent-owned windows when no longer
 needed, and preserve user-owned/pinned tabs, active downloads/calls and unsaved
 forms. Prefer browser-managed discarding for inactive user tabs. Check memory
 before heavy tasks; below 1 GiB available, prefer another worker for optional
-workloads. This is an agent instruction, not an autonomous tab-closing daemon.
+workloads. The owner-local browser controller now enforces cleanup for its own dedicated
+sessions: explicit close, automatic one-shot fetch cleanup, idle expiry and
+a hard lifetime limit. See [browser control](browser-control.md) for setup,
+resource limits and the currently unresolved Pi network-navigation issue.
 
 ## Beeper
 

@@ -136,6 +136,7 @@ The script installs API, MCP and node-agent systemd services, a restricted syste
 - [Pi resource policy: Chrome, Beeper and AWARESPAN](docs/deployment/pi-resource-policy.md)
 - [Beeper headless integration and rollback](integrations/beeper/README.md)
 - [External-brain MCP and client setup](docs/deployment/external-brain-mcp.md)
+- [Managed Linux browser control and cleanup](docs/deployment/browser-control.md)
 - [Client provisioning](deployment/clients/README.md)
 - [Oracle migration: portable core installer, backups, cutover and rollback](docs/deployment/oracle-migration.md)
 - [SSD-less Pi recovery and credential restoration](docs/deployment/ssdless-recovery.md)

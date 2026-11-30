@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextvars
+import json
+import re
 import os
 from typing import Any, Literal
 
@@ -123,6 +125,48 @@ def submit_task(
             "payload": payload,
         },
     )
+
+
+def _browser_task(node_id: str, argv: list[str]) -> dict[str, Any]:
+    # Preserve existing terminal scope and approval enforcement.
+    launcher = ["python3", "-c",
+        "import os,sys; p=os.path.expanduser('~/.local/bin/hermes-browser'); os.execv(p,[p,*sys.argv[1:]])"]
+    return submit_task(node_id, "exec", {"argv":launcher+argv,"timeout":120})
+
+
+@server.tool()
+def browser_start(node_id: str, headed: bool = False) -> dict[str, Any]:
+    """Launch an isolated agent browser session. Poll get_task for session ID.
+    Always close the session in finally-style cleanup; idle expiry is a fallback.
+    """
+    return _browser_task(node_id, ["start"] + (["--headed"] if headed else []))
+
+
+@server.tool()
+def browser_fetch(node_id: str, url: str, headed: bool = False) -> dict[str, Any]:
+    """Open a page, return a bounded snapshot, then close even on failure."""
+    return _browser_task(node_id, ["fetch",url]+(["--headed"] if headed else []))
+
+
+@server.tool()
+def browser_action(
+    node_id: str, session: str,
+    action: Literal["tabs","navigate","snapshot","click","type","screenshot","close"],
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    """Control an isolated browser session. Poll get_task.
+    navigate: url and optional tab; snapshot/screenshot: tab; click: tab, ref,
+    snapshot; type: tab, ref, snapshot, text, optional clear; tabs: {};
+    close: optional tab or {} to end the session. Never supply secrets.
+    """
+    if not re.fullmatch(r"[0-9a-f]{24}",session):
+        raise ValueError("Invalid browser session")
+    if action not in {"tabs","navigate","snapshot","click","type","screenshot","close"}:
+        raise ValueError("Invalid browser action")
+    encoded=json.dumps(arguments,ensure_ascii=False)
+    if len(encoded.encode())>12000:
+        raise ValueError("Browser arguments exceed limit")
+    return _browser_task(node_id, ["call",session,action,encoded])
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
