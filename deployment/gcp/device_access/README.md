@@ -27,6 +27,8 @@ On GCP, transfer this directory from the Pi's checked-out `bchbenjamin/agent` re
 
 On the Pi, run `bash install-pi-tunnel-user.sh` as `bchbenjamin`. The user unit uses the existing Tailscale SSH identity and pinned MagicDNS host key; it stores no new private key or token. User lingering must be enabled. The only forwarded GCP listener is `127.0.0.1:18081`, forwarding to the Pi's loopback Caddy origin at `127.0.0.1:18080`.
 
+If Tailscale SSH reports that an additional check is required, the tunnel cannot authenticate until the tailnet owner completes the browser check. Do not weaken SSH host verification or replace the Tailscale identity. The unit retries automatically with a 30-second initial delay and bounded exponential backoff (maximum 5 minutes); after owner reauthentication, `systemctl --user restart device-access-pi-tunnel.service` forces an immediate reconnect. Check the unit journal and `~/.local/state/device-access-pi-tunnel.log` without sharing their contents publicly.
+
 ## Egress guard
 
 vnStat persistently monitors `ens4`. The independent systemd timer checks usage each minute. At 500 MiB it records a warning. At 700 MiB it drops other outbound packets on `ens4` using a dedicated nftables output chain. Tailscale-marked transport, GCP metadata, private VPC destinations, link-local IPv6 and replies to IAP SSH from `35.235.240.0/20` are exempt so the owner can recover. Missing or malformed vnStat data fails closed for ordinary Internet egress and logs the reason. A new UTC month clears the restriction after valid fresh counters are read.

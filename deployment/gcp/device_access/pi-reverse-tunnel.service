@@ -9,6 +9,11 @@ Type=simple
 ExecStart=/usr/bin/tailscale ssh bchbenjamin@ai-gateway-hermes.tail7fd6e5.ts.net -F /dev/null -N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=15 -R 127.0.0.1:18081:127.0.0.1:18080
 Restart=always
 RestartSec=30s
+# Avoid a hot restart loop when tailnet authorization or the remote relay is
+# temporarily unavailable. systemctl restart applies immediately after an
+# owner resolves an interactive Tailscale check.
+RestartSteps=4
+RestartMaxDelaySec=5min
 TimeoutStartSec=30s
 TimeoutStopSec=10s
 KillSignal=SIGTERM
