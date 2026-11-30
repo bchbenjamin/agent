@@ -51,3 +51,34 @@ After retirement, doctor reported ready, eight accounts, three sampled chats
 and three sampled messages. Available RAM increased from 1497 MiB to 2423 MiB
 at final measurement, swap used decreased from 1355 to 1094 MiB. AWARESPAN,
 Personal AI services and KDE Connect remained active. Reboot has not been tested.
+
+
+## Headless external MCP repair (2026-11-30)
+
+The retired Desktop listener on 23373 is absent; the headless CLI on 23374
+remains ready. Commit 610fa03 implements a fixed read-only Unix-socket bridge
+with systemd socket activation, restricted to root and the pai-mcp group.
+It invokes only the five allowed CLI read tools under the existing owner
+identity, with NoNewPrivileges, bounded requests/results, no token transfer
+and no TCP listener. Existing beeper:read checks remain in the MCP adapter.
+The migration script backs up the old adapter, tests an account request as
+pai-mcp, and installs/restarts the MCP service; errors trigger rollback.
+Six targeted tests passed. Running the bridge entrypoint as the owner on
+pi5 returned eight accounts and one Telegram internship search result
+(limit three); no private content was logged in the acceptance report.
+Actual systemd/socket acceptance has not run.
+
+Owner sudo is now passwordless, but the remote node runner explicitly
+rejects direct privilege escalation. The attempted sudo deployment returned
+"Direct privilege escalation is blocked; use an approved Personal AI system
+operation". No root installation or MCP restart occurred. Run the reviewed
+migration from an authorized local Pi terminal:
+
+    cd ~/personal-ai-infrastructure
+    git pull --ff-only origin auth-centralization
+    sudo bash deployment/install/migrate-beeper-mcp.sh
+
+Afterward verify external read_integration(beeper,get_accounts,{}) and bounded
+search_messages with account telegram. Until then, the owner-authenticated
+exec path can invoke integrations/beeper/socket_bridge.py with a JSON request
+on stdin. Do not treat source readiness as a live integration fix.

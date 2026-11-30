@@ -42,9 +42,9 @@
     {
       "id": "beeper",
       "kind": "native-mcp",
-      "access": "headless CLI stdio on Pi; external adapter migration pending",
+      "access": "native CLI and local fixed read bridge verified; root-managed socket installation blocked by remote privilege policy",
       "scope": "beeper:read",
-      "state": "partial-federation",
+      "state": "headless-ready-external-bridge-staged",
       "dependencies": [
         "Beeper CLI 0.6.4",
         "Beeper Server 4.3.366",
