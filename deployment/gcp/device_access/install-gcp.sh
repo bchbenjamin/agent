@@ -3,6 +3,8 @@ set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run this installer with sudo on the GCP VM." >&2; exit 2; }
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TAILSCALE_IP="$(tailscale ip -4 | head -n1)"
+PI_SERVE_IP="${PI_SERVE_IP:-100.73.46.31}"
+PI_SERVE_DNS_NAME="${PI_SERVE_DNS_NAME:-raspberrypi.tail7fd6e5.ts.net}"
 [[ "$TAILSCALE_IP" == 100.* ]] || { echo "Tailscale IPv4 address is unavailable; refusing to bind the proxy." >&2; exit 3; }
 [[ -d /sys/class/net/ens4 ]] || { echo "Expected GCP NIC ens4 is absent; refusing egress accounting on the wrong interface." >&2; exit 3; }
 systemctl is-active --quiet tailscaled || { echo "Tailscale must be active before installing the private listener." >&2; exit 3; }
@@ -35,6 +37,16 @@ if ! getent passwd device-access >/dev/null; then
 fi
 install -d -o root -g device-access -m 0750 /etc/device-access
 install -d -o device-access -g device-access -m 0750 /var/log/device-access /var/lib/device-access
+KEEP_HERMES_AUTH_ROUTES=0
+if [[ -f /etc/device-access/nginx.conf && -s /etc/device-access/hermes-auth.locations.conf ]] \
+  && grep -qF 'include /etc/device-access/hermes-auth.locations.conf;' /etc/device-access/nginx.conf; then
+  KEEP_HERMES_AUTH_ROUTES=1
+fi
+if [[ -f /etc/device-access/nginx.conf ]]; then
+  install -d -o root -g root -m 0700 /var/backups/device-access
+  install -o root -g root -m 0600 /etc/device-access/nginx.conf \
+    "/var/backups/device-access/nginx.conf.pre-install.$(date -u +%Y%m%dT%H%M%SZ)"
+fi
 install -o root -g device-access -m 0640 "$SCRIPT_DIR/nginx.conf" /etc/device-access/nginx.conf
 if [[ -f "$SCRIPT_DIR/../ai_gateway/gateway-staging.nginx.conf" ]]; then
   install -o root -g device-access -m 0640 "$SCRIPT_DIR/../ai_gateway/gateway-staging.nginx.conf" /etc/device-access/ai-gateway-staging.conf
@@ -43,13 +55,29 @@ elif [[ ! -e /etc/device-access/ai-gateway-staging.conf ]]; then
   # staging snippet was not included in the transferred bundle.
   install -o root -g device-access -m 0640 /dev/null /etc/device-access/ai-gateway-staging.conf
 fi
-python3 - "$TAILSCALE_IP" /etc/device-access/nginx.conf <<'PY'
+python3 - "$TAILSCALE_IP" "$PI_SERVE_IP" "$PI_SERVE_DNS_NAME" "$KEEP_HERMES_AUTH_ROUTES" /etc/device-access/nginx.conf <<'PY'
+import ipaddress
 from pathlib import Path
+import re
 import sys
-ip, path = sys.argv[1:]
+ip, pi_ip, pi_dns, keep_auth_routes, path = sys.argv[1:]
+if ipaddress.ip_address(pi_ip) not in ipaddress.ip_network("100.64.0.0/10"):
+  raise SystemExit("PI_SERVE_IP must be a Tailscale IPv4 address in 100.64.0.0/10")
+if not re.fullmatch(r"[A-Za-z0-9.-]+\.ts\.net", pi_dns):
+  raise SystemExit("PI_SERVE_DNS_NAME must be a Tailscale HTTPS hostname ending in .ts.net")
 p = Path(path)
 s = p.read_text()
+if s.count("listen 100.86.220.83:18080;") != 1:
+  raise SystemExit("Expected exactly one device-access listener template")
+if s.count("100.73.46.31") != 2 or s.count("raspberrypi.tail7fd6e5.ts.net") != 2:
+  raise SystemExit("Expected exactly two Pi Serve upstreams")
 s = s.replace("listen 100.86.220.83:18080;", f"listen {ip}:18080;")
+s = s.replace("100.73.46.31", pi_ip).replace("raspberrypi.tail7fd6e5.ts.net", pi_dns)
+if keep_auth_routes == "1":
+  anchor = "        location ^~ /pi/api/ {"
+  if s.count(anchor) != 1:
+    raise SystemExit("Could not preserve the active Hermes OAuth route include")
+  s = s.replace(anchor, "        include /etc/device-access/hermes-auth.locations.conf;\n\n" + anchor)
 p.write_text(s)
 PY
 install -o root -g root -m 0644 "$SCRIPT_DIR/device-access-proxy.service" /etc/systemd/system/device-access-proxy.service

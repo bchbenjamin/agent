@@ -10,10 +10,14 @@ Type=simple
 User=bchbenjamin
 Group=bchbenjamin
 WorkingDirectory=/home/bchbenjamin
+Environment=HOME=/home/bchbenjamin
+Environment=USER=bchbenjamin
+Environment=LOGNAME=bchbenjamin
 Environment="DISPLAY=:0"
 Environment="WAYLAND_DISPLAY=wayland-0"
 Environment="XDG_RUNTIME_DIR=/run/user/1000"
 Environment="DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"
+Environment="XDG_CURRENT_DESKTOP=labwc:wlroots"
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 90); do [ -S /run/user/1000/wayland-0 ] && [ -S /run/user/1000/bus ] && exit 0; sleep 1; done; echo "Wayland or D-Bus session socket not ready" >&2; exit 1'
 ExecStart=/home/bchbenjamin/Applications/Beeper.AppImage
 Restart=on-failure
