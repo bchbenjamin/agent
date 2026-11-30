@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-if [[ \${EUID} -ne 0 ]]; then
+if [[ ${EUID} -ne 0 ]]; then
   echo "Run once with sudo from the synchronized repository." >&2
   exit 2
 fi
@@ -14,13 +14,14 @@ fi
 CLIENT_ID=$1
 OWNER_ID=$2
 ISSUER=$3
-REPO="$(git -C "$(dirname "\${BASH_SOURCE[0]}")/../.." rev-parse --show-toplevel)"
+REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+git -c "safe.directory=$REPO" -C "$REPO" rev-parse --show-toplevel >/dev/null
 INSTALL=/opt/personal-ai
 DB=/var/lib/pai-api/control-plane.sqlite3
 API_ENV=/etc/personal-ai/api.env
 POLICY=/etc/personal-ai/trusted-execution-clients.json
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BACKUP="/var/backups/personal-ai/trusted-execution-\${STAMP}"
+BACKUP="/var/backups/personal-ai/trusted-execution-${STAMP}"
 
 [[ "$CLIENT_ID" =~ ^oauth-[a-f0-9]{24}$ ]] || { echo "Invalid stable OAuth client identifier." >&2; exit 2; }
 [[ "$OWNER_ID" =~ ^[A-Za-z0-9._@+-]{1,128}$ ]] || { echo "Invalid owner identity." >&2; exit 2; }
@@ -29,11 +30,14 @@ BACKUP="/var/backups/personal-ai/trusted-execution-\${STAMP}"
   echo "Existing production API config, database, and virtual environment are required." >&2
   exit 2
 }
+for path in control_plane/authorization/scopes.py control_plane/storage.py personal_ai_api/routes/tasks.py node_agent/execution/runner.py; do
+  [[ -f "$INSTALL/$path" ]] || { echo "Installed source missing: $path" >&2; exit 2; }
+done
 id pai-api >/dev/null 2>&1 || { echo "pai-api account is missing." >&2; exit 2; }
 systemctl is-active --quiet personal-ai-api.service
 systemctl is-active --quiet personal-ai-node.service
 systemctl is-active --quiet personal-ai-mcp.service
-git -C "$REPO" diff --quiet HEAD && git -C "$REPO" diff --cached --quiet || {
+git -c "safe.directory=$REPO" -C "$REPO" diff --quiet HEAD && git -c "safe.directory=$REPO" -C "$REPO" diff --cached --quiet || {
   echo "Commit the reviewed implementation before deployment; no installed files changed." >&2
   exit 2
 }
@@ -63,7 +67,9 @@ if [[ -e "$POLICY" ]]; then
 else
   touch "$BACKUP/policy.absent"
 fi
-tar -czf "$BACKUP/installed-source.tar.gz" -C "$INSTALL" control-plane personal-ai-api node-agent
+tar -czf "$BACKUP/installed-source.tar.gz" -C "$INSTALL" \
+  control_plane/authorization/scopes.py control_plane/storage.py \
+  personal_ai_api/routes/tasks.py node_agent/execution/runner.py
 chmod 0600 "$BACKUP/installed-source.tar.gz"
 python3 - "$DB" "$BACKUP/control-plane.sqlite3" <<'PY'
 import os
@@ -82,6 +88,38 @@ finally:
     src.close()
 os.chmod(destination, 0o600)
 PY
+
+rollback() {
+  local rc=$?
+  trap - ERR
+  set +e
+  local restored=0
+  mkdir -p "$BACKUP/restore"
+  tar -xzf "$BACKUP/installed-source.tar.gz" -C "$BACKUP/restore" || restored=1
+  for path in control_plane/authorization/scopes.py control_plane/storage.py personal_ai_api/routes/tasks.py node_agent/execution/runner.py; do
+    cp -p -- "$BACKUP/restore/$path" "$INSTALL/$path" || restored=1
+  done
+  if [[ -f "$BACKUP/policy.absent" ]]; then
+    rm -f "$POLICY" || restored=1
+  else
+    install -o root -g pai-api -m 0640 "$BACKUP/trusted-execution-clients.json" "$POLICY" || restored=1
+  fi
+  systemctl reset-failed personal-ai-api.service personal-ai-node.service || restored=1
+  systemctl restart personal-ai-api.service || restored=1
+  for _ in $(seq 1 30); do
+    if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 || restored=1
+  systemctl start personal-ai-node.service || restored=1
+  if [[ "$restored" == 0 ]]; then
+    echo "Trusted execution deployment failed; previous source and policy restored. Backup: $BACKUP" >&2
+  else
+    echo "Trusted execution deployment failed; rollback could not be verified. Backup: $BACKUP" >&2
+  fi
+  exit "$rc"
+}
+trap rollback ERR
 
 # Merge this exact owner-authorized identity without replacing other entries.
 python3 - "$POLICY" "$CLIENT_ID" "$OWNER_ID" "$ISSUER" <<'PY'
@@ -139,22 +177,7 @@ finally:
         os.unlink(temporary)
 PY
 
-rollback() {
-  local rc=$?
-  trap - ERR
-  set +e
-  tar -xzf "$BACKUP/installed-source.tar.gz" -C "$INSTALL"
-  if [[ -f "$BACKUP/policy.absent" ]]; then
-    rm -f "$POLICY"
-  else
-    install -o root -g pai-api -m 0640 "$BACKUP/trusted-execution-clients.json" "$POLICY"
-  fi
-  systemctl restart personal-ai-api.service
-  systemctl start personal-ai-node.service
-  echo "Trusted execution deployment failed; rollback attempted. Backup: $BACKUP" >&2
-  exit "$rc"
-}
-trap rollback ERR
+
 
 install -D -o root -g root -m 0644 "$REPO/control-plane/authorization/scopes.py" "$INSTALL/control_plane/authorization/scopes.py"
 install -D -o root -g root -m 0644 "$REPO/control-plane/storage.py" "$INSTALL/control_plane/storage.py"
@@ -167,9 +190,10 @@ install -D -o root -g root -m 0644 "$REPO/node-agent/execution/runner.py" "$INST
   "$INSTALL/node_agent/execution/runner.py"
 
 systemctl stop personal-ai-node.service
+systemctl reset-failed personal-ai-api.service personal-ai-node.service
 systemctl restart personal-ai-api.service
 for _ in $(seq 1 30); do
-  if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null; then break; fi
+  if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1; then break; fi
   sleep 1
 done
 curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null
