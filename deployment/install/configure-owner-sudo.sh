@@ -40,5 +40,5 @@ if ! sudo visudo -c >/dev/null; then
   echo "Invalid sudo configuration; removed added policy." >&2
   exit 1
 fi
-[[ "$(sudo -n id -u)" == 0 ]] || { echo "Root probe failed." >&2; exit 1; }
+[[ "$(sudo -k -n id -u)" == 0 ]] || { echo "Root probe failed." >&2; exit 1; }
 echo "Passwordless root probe passed for $owner."

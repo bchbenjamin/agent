@@ -81,7 +81,7 @@ To remove only the new rule, preserving other sudo configuration:
 
     bash deployment/install/configure-owner-sudo.sh --remove-full-owner-sudo
 
-After applying, verify `sudo -n id -u` returns 0 from the native owner account.
+After applying, verify `sudo -k -n id -u` returns 0 from the native owner account.
 The full-owner setting is opt-in; omitting the flag does not remove an
 existing rule. Do not run broad apt autoremove as part of removing Firefox.
 
