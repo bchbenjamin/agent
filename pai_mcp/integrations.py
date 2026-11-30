@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import stat
+from pathlib import Path
 import httpx
 from typing import Any
 from mcp import ClientSession
@@ -15,12 +17,20 @@ SERVICES = {
     "beeper": ("http://127.0.0.1:23373/v0/mcp", "PAI_BEEPER_MCP_TOKEN", "beeper:read", frozenset({"get_accounts", "get_chat", "search_chats", "search_messages", "list_messages"})),
 }
 
+BEEPER_SOCKET = Path("/run/personal-ai-beeper.sock")
+
+def _beeper_socket_ready():
+    try:
+        return stat.S_ISSOCK(BEEPER_SOCKET.stat().st_mode)
+    except OSError:
+        return False
+
 BOX_PROBES = frozenset({"hostname", "uptime", "uname -m", "free -m"})
 
 
 def available_integrations(scopes: set[str]) -> dict[str, Any]:
     return {"integrations": [
-        {"name": name, "configured": bool(os.environ.get(token_env)), "allowed_tools": sorted(tools)}
+        {"name": name, "configured": (_beeper_socket_ready() if name == "beeper" else bool(os.environ.get(token_env))), "allowed_tools": sorted(tools)}
         for name, (_, token_env, scope, tools) in SERVICES.items()
         if scope in scopes or "nodes:admin" in scopes
     ]}
@@ -34,6 +44,25 @@ async def call_readonly(name: str, tool: str, arguments: dict[str, Any], scopes:
         raise PermissionError("Integration scope required")
     if tool not in tools:
         raise PermissionError("Tool is not on the read-only allowlist")
+    if name == "beeper":
+        if not _beeper_socket_ready():
+            raise RuntimeError("Headless Beeper bridge is not configured")
+        request=json.dumps({"tool":tool,"arguments":arguments},ensure_ascii=False).encode()+b"\n"
+        if len(request)>8192:
+            raise ValueError("Integration arguments exceed 8 KiB")
+        async with asyncio.timeout(35):
+            reader,writer=await asyncio.open_unix_connection(str(BEEPER_SOCKET),limit=100001)
+            try:
+                writer.write(request)
+                await writer.drain()
+                raw=await reader.readline()
+                response=json.loads(raw)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        if not response.get("ok"):
+            raise RuntimeError("Headless Beeper read failed")
+        return {"integration":name,"tool":tool,"is_error":False,"result":response["result"]}
     token = os.environ.get(token_env)
     if not token:
         raise RuntimeError("Integration not configured")
