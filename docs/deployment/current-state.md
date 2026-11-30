@@ -18,7 +18,7 @@ identified deployment reports; reboot acceptance remains outstanding.
 - Core services are active; authenticated thirteen-tool discovery, ordinary
   terminal execution and Beeper account retrieval have been independently
   verified. Reboot acceptance is still outstanding.
-- Beeper local MCP port 23373, Hermes native API 8642, Personal AI API
+- Beeper headless server port 23374 (legacy external MCP still targets 23373), Hermes native API 8642, Personal AI API
   8000, MCP 8765, Caddy origin 18080. Existing Pi relay uses
   https://relay-gcp.bchbenjamin.in/pi/mcp/mcp via Cloudflare Tunnel, GCP Nginx
   and persistent private Tailscale Serve HTTPS. Reverse SSH is retired per
@@ -75,3 +75,7 @@ original SSD or a verified backup is available.
 ## Additional Linux nodes and Pi resource budget
 
 See [Linux worker enrollment](linux-worker.md) and [Pi resource policy](pi-resource-policy.md). The laptop worker is implemented but not enrolled. The Pi remains the always-on coordinator and AWARESPAN edge inference device.
+
+## Beeper headless migration
+
+Beeper Server 4.3.366 is active/enabled in the owner user manager; verified account and first sync complete. Desktop stopped and archived; native Hermes config uses tested local stdio MCP. Existing external adapter and cached Telegram session migration remain pending. See [integration runbook](../../integrations/beeper/README.md).

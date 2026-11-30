@@ -30,7 +30,7 @@ The API and MCP adapter do not route personal context to the AI Gateway. Nodes c
 | Audit | Persistent append-only SHA-256 hash chain |
 | Context | Explicitly indexed text documents, queried through scoped API |
 | MCP | Official Python MCP SDK in pai_mcp/; stdio and Streamable HTTP |
-| Existing local tools | Beeper OAuth MCP and upstream computer-use-linux stdio MCP remain local to Hermes/Pi |
+| Existing local tools | Beeper headless CLI read-only stdio MCP and upstream computer-use-linux remain local to Hermes/Pi |
 
 ## API surface
 
@@ -134,6 +134,7 @@ The script installs API, MCP and node-agent systemd services, a restricted syste
 - [Pi deployment and recovery](docs/deployment/pi5-runbook.md)
 - [Enroll a Linux laptop or other Linux worker](docs/deployment/linux-worker.md)
 - [Pi resource policy: Chrome, Beeper and AWARESPAN](docs/deployment/pi-resource-policy.md)
+- [Beeper headless integration and rollback](integrations/beeper/README.md)
 - [External-brain MCP and client setup](docs/deployment/external-brain-mcp.md)
 - [Client provisioning](deployment/clients/README.md)
 - [Oracle migration: portable core installer, backups, cutover and rollback](docs/deployment/oracle-migration.md)

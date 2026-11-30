@@ -30,18 +30,13 @@ workloads. This is an agent instruction, not an autonomous tab-closing daemon.
 
 ## Beeper
 
-The live desktop window was closed via the compositor's normal close action.
-Account retrieval through Hermes MCP still succeeded afterward, and the Beeper
-processes remained running. The frontend is not an independent disposable
-process: the renderer still consumed substantial RAM (about 1.18 GiB aggregate
-PSS after closing the window). Do not kill it simply to reclaim memory.
-
-Beeper's official CLI supports headless hosting, but a migration must be
-validated separately before touching the existing account/session. Older
-upstream headless builds have had empty-chat API and account migration issues.
-Preserve credentials and existing message availability; verify chat reads,
-not just the listening port. The installed system service still shows its
-historical failed state; boot recovery has not been proven.
+Official headless Server 4.3.366 is installed, verified and synchronized. The
+Electron Desktop has been retired from active use; its profile and archived
+executable remain available for rollback. See the
+[headless integration runbook](../../integrations/beeper/README.md).
+The native Hermes local read-only stdio MCP adapter passed discovery and
+account/chat-search tests. External MCP migration and reboot acceptance remain
+pending. Keep the headless endpoint private and preserve account credentials.
 
 ## Verification
 
@@ -51,3 +46,7 @@ On 2026-11-30 before browser settings and window close: 1641 MiB available,
 snapshots, not an isolated causal benchmark. AWARESPAN node and power monitor,
 Personal AI API/MCP/node and KDE Connect were left running. Chrome was not
 launched during the measurement.
+
+After Desktop retirement: 2423 MiB available, 1094 MiB swap used; all eight
+Desktop processes stopped, headless account/chat/message retrieval passed,
+AWARESPAN and KDE Connect remained active.
