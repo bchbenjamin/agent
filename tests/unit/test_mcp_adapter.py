@@ -45,6 +45,8 @@ def test_official_mcp_server_registers_expected_tools():
         "browser_fetch",
         "browser_action",
         "desktop_action",
+        "desktop_plan",
+        "file_action",
         "desktop_result",
         "discover_addons",
         "list_shared_capabilities",

@@ -34,5 +34,21 @@ def test_discovery_scope_and_routes(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read","terminal:execute"]})
     r=m.discover_addons("desktop")
     row=next(x for x in r["addons"] if x["id"]=="computer-use-linux")
-    assert row["tools"]==["desktop_action","desktop_result"]
+    assert row["tools"]==["desktop_action","desktop_plan","desktop_result"]
     assert not any(x["id"]=="beeper" for x in m.discover_addons()["addons"])
+
+def test_plan_prevalidates_and_stops(monkeypatch):
+    import asyncio
+    calls=[]
+    async def invoke(action,args):
+        calls.append(action)
+        assert args["window_title"]=="fixture"
+        return {"ok":action!="type","backend":"wayland-mcp","result":{"dispatched":True}}
+    monkeypatch.setattr(c,"invoke",invoke)
+    steps=[{"action":"click","arguments":{"x":2,"y":3}},{"action":"type","arguments":{"text":"test"}},{"action":"click","arguments":{"x":5,"y":6}}]
+    out=asyncio.run(c.plan({"window_title":"fixture","steps":steps,"screenshot":False}))
+    assert out["failed_step"]==2 and calls==["click","type"]
+    calls.clear()
+    steps[2]["arguments"]={"x":1}
+    with pytest.raises(ValueError):asyncio.run(c.plan({"window_title":"fixture","steps":steps}))
+    assert not calls

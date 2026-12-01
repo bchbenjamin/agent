@@ -4,7 +4,7 @@ No root, service sandbox changes, public listener, or arbitrary upstream tool ca
 Screenshot metadata maps displayed pixels to the full Wayland capture.
 """
 from __future__ import annotations
-import asyncio, base64, io, json, os, subprocess, sys
+import asyncio, base64, io, json, os, subprocess, sys, fcntl
 from pathlib import Path
 
 ACTIONS = {
@@ -138,10 +138,52 @@ async def invoke(action,args):
             text="\n".join(content)
             return {"ok":not result.isError,"action":action,"text":text[:18000],"truncated":len(text)>18000}
 
+async def plan(args):
+    """A bounded batch with one exact window and no arbitrary scripts."""
+    if not isinstance(args,dict) or set(args)-{"window_title","steps","screenshot"}:
+        raise ValueError("Invalid plan")
+    title=args.get("window_title");steps=args.get("steps")
+    if not isinstance(title,str) or not title or len(title)>512 or not isinstance(steps,list) or not 1<=len(steps)<=6:
+        raise ValueError("Exact window title and 1–6 steps required")
+    if type(args.get("screenshot",True)) is not bool:raise ValueError("Invalid screenshot flag")
+    prepared=[]
+    for step in steps:
+        if not isinstance(step,dict) or set(step)!={"action","arguments"} or step["action"] not in {"focus","click","type","key","scroll","drag"} or not isinstance(step["arguments"],dict):
+            raise ValueError("Unsupported plan step")
+        action=step["action"];a=step["arguments"]
+        if set(a)&{"window_title","title","app_id","pid","name","role","element_identifier","wm_class"}:raise ValueError("Plan uses one exact window")
+        a={**a,"window_title":title}
+        validated(action,a)
+        required={"focus":set(),"click":{"x","y"},"type":{"text"},"key":{"key"},"scroll":{"direction"},"drag":{"start_x","start_y","end_x","end_y"}}[action]
+        if not required.issubset(a):raise ValueError("Missing step argument")
+        prepared.append((action,a))
+    results=[]
+    for i,(action,a) in enumerate(prepared):
+        try:
+            result=await invoke(action,a)
+            if not result.get("ok"):raise RuntimeError("Backend reported failure")
+            if action!="focus" and result.get("backend")=="wayland-mcp" and result.get("result",{}).get("dispatched") is not True:raise RuntimeError("Input dispatch not verified")
+            results.append({"step":i+1,"action":action,"ok":True})
+        except Exception as e:
+            return {"ok":False,"action":"plan","completed":results,"failed_step":i+1,"error":str(e)[:400],"note":"Inspect actual desktop before retrying; prior actions may have executed"}
+    out={"ok":True,"action":"plan","completed":results,"note":"Input dispatched; inspect final state to verify application outcome"}
+    if args.get("screenshot",True):
+        try:out["image"]=screenshot(environment())
+        except Exception as e:out["observation_error"]=str(e)[:300];out["ok"]=False
+    return out
+
+async def dispatch(action,args):
+    return await plan(args) if action=="plan" else await invoke(action,args)
+
 def main():
     try:
         if len(sys.argv)!=3 or len(sys.argv[2])>12000:raise ValueError("Usage: hermes-desktop ACTION JSON")
-        result=asyncio.run(asyncio.wait_for(invoke(sys.argv[1],json.loads(sys.argv[2])),timeout=35))
+        lockdir=Path.home()/".local/share/hermes-desktop"
+        lockdir.mkdir(mode=0o700,parents=True,exist_ok=True)
+        fd=os.open(lockdir/"seat.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,"w") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            result=asyncio.run(asyncio.wait_for(dispatch(sys.argv[1],json.loads(sys.argv[2])),timeout=100 if sys.argv[1]=="plan" else 35))
         print(json.dumps(result,ensure_ascii=False))
         if not result["ok"]:raise SystemExit(1)
     except Exception as e:

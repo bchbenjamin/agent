@@ -187,6 +187,39 @@ def desktop_action(node_id: str, action: Literal["windows","apps","focus","state
     return submit_task(node_id,"exec",{"argv":launcher+[action,encoded],"timeout":45})
 
 
+@server.tool()
+def desktop_plan(node_id: str, window_title: str, steps: list[dict[str, Any]], screenshot: bool = True) -> dict[str, Any]:
+    """Execute 1–6 preplanned actions in one exact focused window, stop on failure.
+    Use only when positions and expected state are already known. Poll desktop_result;
+    verify the final application state, never blindly replay an uncertain plan.
+    """
+    if not window_title or len(window_title)>512 or not 1<=len(steps)<=6:
+        raise ValueError("Exact title and 1–6 steps required")
+    encoded=json.dumps({"window_title":window_title,"steps":steps,"screenshot":screenshot},ensure_ascii=False)
+    if len(encoded.encode())>12000:raise ValueError("Plan exceeds limit")
+    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"]
+    return submit_task(node_id,"exec",{"argv":launcher+["plan",encoded],"timeout":115})
+
+
+@server.tool()
+def file_action(node_id: str, action: Literal["list","read","write","edit","mkdir"],
+                root: Literal["workspace","infrastructure"], path: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Bounded text file operations in explicit owner project roots; poll get_task.
+    Paths are relative; hidden paths and symlinks are forbidden. Write creates a new
+    file unless expected_sha256 is supplied. Edit requires exact unique old/new and
+    expected_sha256 from read. No delete, shell, or arbitrary home-directory access.
+    """
+    scopes=set(client_capabilities()["scopes"])
+    if ("files:read" if action in ("list","read") else "files:write") not in scopes:
+        raise PermissionError("File scope required")
+    if action not in {"list","read","write","edit","mkdir"} or root not in {"workspace","infrastructure"} or len(path)>1024:
+        raise ValueError("Unsupported file operation")
+    encoded=json.dumps(arguments,ensure_ascii=False)
+    if len(encoded.encode())>12000:raise ValueError("File arguments exceed limit")
+    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-files'); os.execv(p,[p,*sys.argv[1:]])"]
+    return submit_task(node_id,"exec",{"argv":launcher+[action,root,path,encoded],"timeout":30})
+
+
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def desktop_result(task_id: str) -> list[TextContent | ImageContent]:
     """Read an owned desktop task, including a real MCP image for screenshots.
@@ -232,7 +265,8 @@ def discover_addons(query: str = "") -> dict[str, Any]:
     if len(query)>200:raise ValueError("Query too long")
     rows=list_shared_capabilities()["capabilities"]
     routes={
-        "computer-use-linux": ["desktop_action","desktop_result"],
+        "computer-use-linux": ["desktop_action","desktop_plan","desktop_result"],
+        "filesystem": ["file_action","get_task"],
         "browser": ["browser_fetch","browser_start","browser_action","get_task"],
         "beeper": ["list_integrations","read_integration"],
         "simular_box": ["list_integrations","read_integration","box_health_probe"],
@@ -244,7 +278,7 @@ def discover_addons(query: str = "") -> dict[str, Any]:
     words=query.lower().split()
     for row in rows:
         search=json.dumps(row).lower()
-        aliases={"computer-use-linux":"desktop click screenshot mouse keyboard graphical GUI Wayland Chrome","beeper":"Telegram WhatsApp messages chat","knowledge":"Hister Nogon documents search","simular_box":"box remote browser","browser":"web browser tabs navigate","shared_memory":"memory recall context"}
+        aliases={"computer-use-linux":"desktop click screenshot mouse keyboard graphical GUI Wayland Chrome", "filesystem":"file directory list read write edit project workspace","beeper":"Telegram WhatsApp messages chat","knowledge":"Hister Nogon documents search","simular_box":"box remote browser","browser":"web browser tabs navigate","shared_memory":"memory recall context"}
         search+=" "+aliases.get(row["id"],"").lower()
         if words and not any(w in search for w in words):continue
         result.append({**row,"tools":routes.get(row["id"],["read_shared_skill"] if row["kind"]=="skill" else [])})
