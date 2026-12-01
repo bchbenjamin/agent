@@ -1,0 +1,9 @@
+{
+  "name": "impeccable",
+  "repository": "https://github.com/pbakaus/impeccable",
+  "commit": "d0a9235405a0e7878f6dc674679806d580fd5d8e",
+  "source": ".hermes/skills/impeccable/SKILL.md",
+  "license": "Apache-2.0",
+  "mode": "curated-text-adapter",
+  "runtime": "not-installed"
+}

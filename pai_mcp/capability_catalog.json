@@ -351,6 +351,42 @@
         "SSH"
       ],
       "doc": "docs/deployment/box-parity.md"
+    },
+    {
+      "id": "impeccable",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "reviewed design guidance; native install pending; external deployment staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/pbakaus/impeccable@d0a9235405a0",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/design-stack.md"
+    },
+    {
+      "id": "emil-design-eng",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "reviewed design guidance; native install pending; external deployment staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/emilkowalski/skills@cdc447ac47ad",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/design-stack.md"
+    },
+    {
+      "id": "ui-design-catalog",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "reviewed design guidance; native install pending; external deployment staged",
+      "state": "source-ready",
+      "dependencies": [
+        "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@a45cc5703bdf",
+        "local stdlib search; upstream generator not installed"
+      ],
+      "doc": "docs/deployment/design-stack.md"
     }
   ]
 }
