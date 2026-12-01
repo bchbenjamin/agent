@@ -71,3 +71,17 @@ headed probes exhibited the stall. Do not advertise internet browsing as
 operational on pi5 until this is resolved. No sandbox settings were weakened.
 The source adds typed MCP tools; live root-owned MCP installation/restart
 still requires the existing independent authorization.
+
+
+## Mandatory cleanup for all clients
+
+Every cloud brain and native Hermes must track the tabs/sessions it creates,
+reuse owned tabs, close unused tabs immediately, and perform verified cleanup
+before reporting completion or failure. This applies to Box and direct
+desktop/terminal browsing as well as the isolated controller. Do not close
+user-owned or other-agent tabs, unsaved forms, calls or active downloads.
+Keep a tab only on explicit owner request or when cleanup is blocked; report
+the reason. Session expiry is a backup, not normal cleanup. The external MCP
+instructions carry this policy; clients may need to reconnect after an
+authorized server upgrade. This is agent guidance, not universal automatic
+enforcement on browsers outside the isolated controller.
