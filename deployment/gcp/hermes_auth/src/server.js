@@ -6,7 +6,7 @@ import { errors } from 'oidc-provider';
 import Provider, { interactionPolicy } from 'oidc-provider';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { renderInteraction, loginBody, consentBody } from './interaction-ui.js';
+import { renderInteraction, loginBody, consentBody, escapeHtml } from './interaction-ui.js';
 import { createPgAdapter, getPool, audit } from './pg-adapter.js';
 import { authenticateOwner, recordOwnerLogin, requestId, setAuthDatabaseForTests } from './owner-auth.js';
 import { filterGrantedScopes, MCP_RESOURCE, OIDC_SCOPES, PUBLIC_SCOPES, supportedClientIdDocument, supportedChatGptCimdClient } from './policy.js';
@@ -37,6 +37,8 @@ const introspectionClient = {
   response_types: [],
   redirect_uris: [],
 };
+import { ACCESS_SECONDS, MAX_GRANT_SECONDS, DEFAULT_GRANT_SECONDS, DURATIONS, duration, listGrants, setGrantPolicy, sessionBinding } from './grant-control.js';
+const trustedPersistentClient = client => supportedChatGptCimdClient(client) || (testMode && client.clientId === 'oauth-test-client');
 const basePolicy = interactionPolicy.base();
 const provider = new Provider(issuer, {
   ...(testMode ? {} : { adapter: createPgAdapter(process.env.HERMES_AUTH_DATABASE_URL) }),
@@ -49,15 +51,16 @@ const provider = new Provider(issuer, {
   subjectTypes: ['public'],
   pkce: { required: () => true },
   rotateRefreshToken: true,
+  expiresWithSession: async (ctx, source) => sessionBinding(ctx.oidc.client, source, trustedPersistentClient),
   issueRefreshToken: async (_ctx, client, source) => {
     if (!client.grantTypeAllowed('refresh_token')) return false;
     if (source.scopes.has('offline_access')) return true;
-    if (supportedChatGptCimdClient(client) && source.grantId) return true;
+    if (trustedPersistentClient(client) && source.grantId) return true;
     if (!source.grantId) return false;
     const grant = await provider.Grant.find(source.grantId);
     return String(grant?.getOIDCScope?.() || '').split(/\s+/).includes('offline_access');
   },
-  ttl: { AccessToken: 300, AuthorizationCode: 60, IdToken: 300, RefreshToken: 60 * 60 * 24 * 30, Session: 60 * 60 * 12, Grant: 60 * 60 * 24 * 30 },
+  ttl: { AccessToken: ACCESS_SECONDS, AuthorizationCode: 60, IdToken: 300, RefreshToken: MAX_GRANT_SECONDS, Session: 60 * 60 * 12, Grant: MAX_GRANT_SECONDS },
   cookies: { keys: [process.env.OIDC_COOKIE_KEY], short: { secure: true, sameSite: 'lax' }, long: { secure: true, sameSite: 'lax' } },
   interactions: { policy: basePolicy, url: (_ctx, interaction) => `${issuer}/auth/interaction/${interaction.uid}` },
   findAccount: async (_ctx, accountId) => accountId === process.env.HERMES_OWNER_USER_ID ? {
@@ -75,7 +78,7 @@ const provider = new Provider(issuer, {
       defaultResource: async (_ctx, _client, oneOf) => oneOf?.length === 1 ? oneOf[0] : undefined,
       getResourceServerInfo: async (_ctx, requestedResource, client) => {
         if (requestedResource !== resource || client.clientId === internalClientId) throw new errors.InvalidTarget('Unsupported resource');
-        return { scope: PUBLIC_SCOPES.join(' '), audience: resource, accessTokenTTL: 300, accessTokenFormat: 'opaque' };
+        return { scope: PUBLIC_SCOPES.join(' '), audience: resource, accessTokenTTL: ACCESS_SECONDS, accessTokenFormat: 'opaque' };
       },
     },
     clientIdMetadataDocument: {
@@ -171,6 +174,7 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
   const requested = filterGrantedScopes(details.params.scope || '');
   if (!requested || !ownerId || details.session?.accountId !== ownerId) { ctx.status=403; ctx.body='Owner approval required'; return; }
   try {
+    const requestedDuration = duration(ctx.request.body?.duration || DEFAULT_GRANT_SECONDS);
     const clientId = details.params.client_id;
     let grant = details.grantId ? await provider.Grant.find(details.grantId) : undefined;
     if (grant && (grant.accountId !== ownerId || grant.clientId !== clientId)) throw new Error('Grant owner or client mismatch');
@@ -189,6 +193,7 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
         || resourceScopes.some(scope=>!saved.getResourceScope(resource).split(/\s+/).includes(scope))) {
       throw new Error('Consent grant did not persist all approved scopes');
     }
+    if (!testMode && !await setGrantPolicy(db,ownerId,grantId,requestedDuration)) throw new Error('Grant policy could not be saved');
     await audit(db,'client_consent',ownerId,clientId,'approved',requestId(ctx));
     await provider.interactionFinished(ctx.req,ctx.res,{consent:{grantId}},{mergeWithLastSubmission:true});
   } catch (error) {
@@ -204,6 +209,56 @@ router.post('/auth/interaction/:uid/deny', async (ctx) => {
   }
   await audit(db,'client_consent',details.session.accountId,details.params.client_id,'denied',requestId(ctx));
   await provider.interactionFinished(ctx.req,ctx.res,{error:'access_denied',error_description:'The owner declined access'},{mergeWithLastSubmission:false});
+});
+// The existing owner identity protects management. Never expose these actions
+// through an external MCP token or an inference model. Telegram links here.
+const ADMIN_COOKIE='__Host-hermes-grant-admin';
+function adminActive(ctx) {
+  const expiry=Number(ctx.cookies.get(ADMIN_COOKIE,{signed:true}));
+  return Number.isFinite(expiry) && expiry>Date.now() && expiry<=Date.now()+600000;
+}
+function sameOrigin(ctx) { return ctx.get('origin')===new URL(issuer).origin; }
+function adminPage(ctx, error='', status=200) {
+  const body=loginBody('grant-manager',error).replace('/pi/auth/interaction/grant-manager/login','/pi/auth/sessions/login');
+  return interactionPage(ctx,{title:'Manage sessions',subtitle:'Verify your identity.',body,status});
+}
+function durationOptions() {
+  return DURATIONS.map((s,i)=>'<option value="'+s+'">'+['1 hour','1 day','7 days','30 days','90 days'][i]+'</option>').join('');
+}
+router.get('/auth/sessions', async ctx => {
+  if (!adminActive(ctx)) return adminPage(ctx);
+  const rows=await listGrants(db,process.env.HERMES_OWNER_USER_ID);
+  const cards=rows.map(row=>{
+    const id=escapeHtml(row.id);
+    const fields='<p>'+escapeHtml(row.client)+'</p><p>Created: '+escapeHtml(row.created)+'<br>Maximum expiry: '+escapeHtml(row.hard_expires)+'</p><p>Status: '+escapeHtml(row.status)+'<br>Expires: '+escapeHtml(row.expires)+'<br>Last access token issued: '+escapeHtml(row.last_issued||'Not recorded')+'</p><p>Scopes: '+escapeHtml(row.scopes||'')+'</p>';
+    const controls=row.status==='active' ? '<form method="post" action="/pi/auth/sessions/change"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><label>Valid from now (capped at original grant expiry)</label><select name="duration">'+durationOptions()+'</select><div class="actions"><input type="hidden" name="operation" value="extend"><button class="primary" type="submit">Set validity</button></div></form><form method="post" action="/pi/auth/sessions/change" class="actions"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><input type="hidden" name="operation" value="revoke"><button class="secondary" type="submit">Revoke access</button></form>' : '';
+    return '<section class="panel"><h2>Client authorization</h2>'+fields+controls+'</section>';
+  }).join('');
+  interactionPage(ctx,{title:'Connected sessions',subtitle:'Owner controls.',body:'<p>Each entry is an OAuth grant, not a conversation. Changes do not cancel tasks already running.</p>'+(cards||'<p>No grants found.</p>')+'<div class="panel"><form method="post" action="/pi/auth/sessions/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sign out of session manager</button></form></div>'});
+});
+router.post('/auth/sessions/login', async ctx => {
+  if (!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  const owner=await authenticateOwner(ctx.request.body?.method,ctx.request.body?.email,ctx.request.body?.credential,requestId(ctx));
+  if (!owner) return adminPage(ctx,'Invalid credentials or too many attempts.',401);
+  await recordOwnerLogin(owner,requestId(ctx));
+  ctx.cookies.set(ADMIN_COOKIE,String(Date.now()+600000),{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:600000});
+  ctx.redirect('/pi/auth/sessions');ctx.status=303;
+});
+router.post('/auth/sessions/change', async ctx => {
+  if (!adminActive(ctx)||!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  const {grant,operation,duration:seconds}=ctx.request.body||{};
+  if (!['extend','revoke'].includes(operation)) {ctx.status=400;return;}
+  try {
+    const ok=await setGrantPolicy(db,process.env.HERMES_OWNER_USER_ID,grant,seconds,operation==='revoke');
+    if (!ok) {ctx.status=409;ctx.body='Grant no longer active or unavailable.';return;}
+  } catch {ctx.status=400;ctx.body='Unable to update this grant.';return;}
+  await audit(db,'owner_grant_'+operation,process.env.HERMES_OWNER_USER_ID,null,'success',requestId(ctx));
+  ctx.redirect('/pi/auth/sessions');ctx.status=303;
+});
+router.post('/auth/sessions/logout',ctx=>{
+  if (!adminActive(ctx)||!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  ctx.cookies.set(ADMIN_COOKIE,null,{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/'});
+  ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
 metadataRouter.get('/.well-known/oauth-protected-resource/pi/mcp/mcp', (ctx) => {
   ctx.body = { resource, authorization_servers: [issuer], scopes_supported: PUBLIC_SCOPES, bearer_methods_supported: ['header'] };
@@ -225,7 +280,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'consent-ui-v2' }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'session-controls-v1' }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());

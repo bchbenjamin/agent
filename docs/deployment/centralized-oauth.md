@@ -72,3 +72,55 @@ The existing `/pi/*` browser-integrity exception covers issuer endpoints. Both r
 ## Rollback
 
 On GCP, disable `hermes-auth.service`, restore the latest `/var/backups/device-access/nginx.conf.*`, remove the OAuth include, and restart only `device-access-proxy.service`. On the Pi, restore files from `/var/backups/personal-ai/oauth-introspection-*` and restart only `personal-ai-api.service` and `personal-ai-mcp.service`. Legacy scoped bearer clients remain independent. Keep OAuth PostgreSQL tables for audit/grant recovery unless cleanup is separately authorized.
+
+## Owner session management (staged update)
+
+Source revision session-controls-v1 addresses a specific source-level cause of
+daily connector reauthentication. oidc-provider normally binds OAuth tokens
+to the browser SSO session unless offline_access is requested. The approved
+ChatGPT CIMD client now receives an independently revocable, persistent grant
+even when it requests only MCP scopes. Other clients retain the existing
+session-binding behavior unless offline_access was approved. Existing tokens
+issued before this change retain their old session-binding flag; one
+reconnection may be needed after rollout.
+
+The new access-token lifetime is one hour, refresh-token and maximum new
+grant lifetime 90 days, and browser SSO remains 12 hours. Refresh rotation,
+PKCE, scopes, issuer/audience checks and private introspection remain enabled.
+New consent offers 1 hour, 1 day, 7 days, 30 days or 90 days (default 90).
+The owner chooses an absolute deadline; active grants can be shortened or
+extended within their original hard expiration. Expired/revoked grants cannot
+be revived. Existing grants retain their original hard expiry.
+
+Owner controls are at /pi/auth/sessions under the existing issuer. The
+manager uses fresh owner password or TOTP authentication, a signed 10-minute
+admin cookie, same-origin and CSRF checks, and bounded per-grant operations.
+It displays grant client ID, scopes, creation, last token issuance and
+expiry, not raw access or refresh tokens. Revocation/deadlines are enforced
+in the durable PostgreSQL adapter on grant and token lookups. Policy records
+use the existing adapter table with model_name OwnerGrantPolicy, a distinct
+key prefix, a deadline in payload and no ordinary row TTL; no schema migration
+or credential rotation is needed. Never purge these policy rows indiscriminately.
+A grant may cover multiple connections for the same client; this is not a
+per-chat session list. Revoking a grant does not cancel a task already running.
+
+Telegram: install integrations/hermes/skills/auth-sessions/SKILL.md in the
+owner profile's skills/auth-sessions directory. /auth-sessions opens the
+owner management link via the native Hermes skill slash mechanism. No new
+Telegram bot, polling loop or unauthenticated administrative tool. The bot
+does not receive credentials or apply changes on behalf of the owner.
+
+Tests: ten Node tests passed, including fixture code exchange, refresh
+rotation/replay, trusted MCP-only refresh, client policy, owner login,
+CSRF and duration validation. The PostgreSQL policy tests inspect the
+parameterized queries using a mock; production database acceptance and
+real ChatGPT refresh across a day remain unverified.
+
+Deploy using deployment/install/deploy-hermes-auth-ui-from-pi.sh with the
+existing authorized GCP SSH connection. The source updater stages all four
+modules, syntax-checks them, backs up existing files, restarts only
+hermes-auth and verifies session-controls-v1 health; it rolls back on
+startup failure. After an owner uses the new controls, do not roll back to
+an adapter that ignores OwnerGrantPolicy records: first enforce existing
+revocations/deadlines using an approved migration. Keep the original
+signing keys, database credentials and owner authentication intact.

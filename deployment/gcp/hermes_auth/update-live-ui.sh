@@ -10,11 +10,12 @@ unit=hermes-auth.service
 pid=$(systemctl show --property=MainPID --value "$unit")
 [[ "$pid" =~ ^[1-9][0-9]*$ ]] || { echo 'OAuth service not running; refusing in-place update.' >&2; exit 1; }
 node_bin=$(readlink -f "/proc/$pid/exe")
-"$node_bin" --check "$stage/server.js"
-"$node_bin" --check "$stage/interaction-ui.js"
+for name in server.js interaction-ui.js pg-adapter.js grant-control.js; do
+  "$node_bin" --check "$stage/$name"
+done
 backup=$(mktemp -d /var/backups/hermes-auth-ui.XXXXXX)
 chmod 700 "$backup"
-for name in server.js interaction-ui.js; do
+for name in server.js interaction-ui.js pg-adapter.js grant-control.js; do
   if [[ -e "$live/$name" ]]; then cp -a "$live/$name" "$backup/$name"; fi
 done
 wait_health() {
@@ -30,7 +31,7 @@ wait_health() {
 rollback() {
   trap - ERR
   local status=0
-  for name in server.js interaction-ui.js; do
+  for name in server.js interaction-ui.js pg-adapter.js grant-control.js; do
     if [[ -e "$backup/$name" ]]; then cp -a "$backup/$name" "$live/$name" || status=1
     else rm -f -- "$live/$name" || status=1; fi
   done
@@ -42,12 +43,12 @@ rollback() {
   exit 1
 }
 trap rollback ERR
-for name in server.js interaction-ui.js; do
+for name in server.js interaction-ui.js pg-adapter.js grant-control.js; do
   install -o root -g hermes-auth -m 0644 "$stage/$name" "$live/$name"
   cmp -s "$stage/$name" "$live/$name"
 done
 systemctl reset-failed "$unit"
 systemctl restart "$unit"
-wait_health consent-ui-v2
+wait_health session-controls-v1
 trap - ERR
-echo "Updated OAuth source and confirmed live revision consent-ui-v2. Backup: $backup"
+echo "Updated OAuth source and confirmed live revision session-controls-v1. Backup: $backup"

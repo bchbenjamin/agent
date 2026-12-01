@@ -294,6 +294,20 @@
         "https://github.com/ComposioHQ/awesome-claude-skills@be2a406907dbc61b73e6827ded415c96139d13a2"
       ],
       "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "oauth-session-controls",
+      "kind": "owner-ui",
+      "scope": null,
+      "access": "owner-authenticated HTTPS page via Telegram auth-sessions skill; no external admin MCP tool",
+      "state": "source-ready-gcp-deployment-pending",
+      "dependencies": [
+        "Hermes OAuth",
+        "oidc-provider 9.15.1",
+        "Neon PostgreSQL",
+        "existing Telegram gateway"
+      ],
+      "doc": "docs/deployment/centralized-oauth.md"
     }
   ]
 }

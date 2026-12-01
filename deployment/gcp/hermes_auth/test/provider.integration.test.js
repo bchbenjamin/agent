@@ -274,6 +274,9 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
   assert.equal(realExchange.status,200,await realExchange.clone().text());
   const realTokens=await realExchange.json();
   assert.deepEqual(new Set(realTokens.scope.split(' ')),new Set(chatgptScopes.split(' ')));
+  assert.ok(realTokens.refresh_token, 'MCP-only scopes must receive a refresh token for the trusted test client');
+  const mcpRefresh=await call(`${base}/pi/token`,{grant_type:'refresh_token',refresh_token:realTokens.refresh_token,client_id:'oauth-test-client',resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp'},'https://chatgpt.com');
+  assert.equal(mcpRefresh.status,200,await mcpRefresh.clone().text());
   const authorization = await begin();
   const wrong = await exchange(authorization,randomBytes(48).toString('base64url'));
   assert.equal(wrong.status,400,'wrong PKCE verifier must be rejected');
@@ -283,7 +286,7 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
   assert.equal(tokenResponse.status,200,`${await tokenResponse.clone().text()}\n${output.slice(-1500)}`);
   const tokens = await tokenResponse.json();
   assert.equal(tokens.token_type,'Bearer');
-  assert.ok(tokens.expires_in > 0 && tokens.expires_in <= 300);
+  assert.ok(tokens.expires_in > 0 && tokens.expires_in <= 3600);
   assert.ok(tokens.refresh_token,`refresh token absent; response keys=${Object.keys(tokens).join(',')}; scopes=${tokens.scope||''}; server=${output.slice(-1000)}`);
   const introspect = async (token) => {
     const auth=Buffer.from(`${testIntrospectionId}:${testIntrospectionSecret}`).toString('base64');
@@ -320,4 +323,31 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
   const inactive=await introspect(rotated.access_token);
   assert.equal(inactive.status,200);
   assert.equal((await inactive.json()).active,false);
+});
+
+test('owner session manager requires authenticated cookie and CSRF', async () => {
+ const forwarded={host:'relay-gcp.bchbenjamin.in','x-forwarded-host':'relay-gcp.bchbenjamin.in','x-forwarded-proto':'https'};
+ const cookies=new Map();
+ const call=async(path,data,origin='https://relay-gcp.bchbenjamin.in')=>{
+   const res=await fetch(base+path,{redirect:'manual',method:data?'POST':'GET',headers:{...forwarded,cookie:[...cookies].map(([k,v])=>k+'='+v).join('; '),...(data?{'content-type':'application/x-www-form-urlencoded',origin}:{})},...(data?{body:new URLSearchParams(data)}:{})});
+   for(const line of res.headers.getSetCookie()){const pair=line.split(';')[0];const at=pair.indexOf('=');cookies.set(pair.slice(0,at),pair.slice(at+1));}
+   return res;
+ };
+ const page=await call('/pi/auth/sessions');
+ assert.equal(page.status,200);
+ const html=await page.text();
+ assert.match(html,/Manage sessions/);
+ assert.match(html,/\/pi\/auth\/sessions\/login/);
+ const csrf=html.match(/name="csrf" value="([^"]+)"/)[1];
+ assert.equal((await call('/pi/auth/sessions/change',{csrf,operation:'revoke',grant:'x'})).status,403);
+ assert.equal((await call('/pi/auth/sessions/login',{csrf,method:'password',email:'owner@example.test',credential:testPassword},'https://evil.invalid')).status,403);
+ const signedIn=await call('/pi/auth/sessions/login',{csrf,method:'password',email:'owner@example.test',credential:testPassword});
+ assert.equal(signedIn.status,303);
+ const manager=await call('/pi/auth/sessions');
+ const managerHtml=await manager.text();
+ assert.match(managerHtml,/Connected sessions/);
+ assert.equal((await call('/pi/auth/sessions/change',{csrf:'forged',operation:'revoke',grant:'x'})).status,403);
+ const current=managerHtml.match(/name="csrf" value="([^"]+)"/)[1];
+ assert.equal((await call('/pi/auth/sessions/logout',{csrf:current})).status,303);
+ assert.match(await (await call('/pi/auth/sessions')).text(),/Manage sessions/);
 });

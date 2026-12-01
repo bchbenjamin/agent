@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { ACTIVE_POLICY } from './grant-control.js';
 
 let pool;
 export function getPool(databaseUrl) {
@@ -18,14 +19,14 @@ export function createPgAdapter(databaseUrl) {
       [id, this.model, JSON.stringify(payload), payload.grantId || null, payload.userCode || null, payload.uid || null, exp]);
     }
     async find(id) {
-      const { rows } = await db.query('SELECT payload FROM hermes_oidc_adapter WHERE model_id=$1 AND (expires_at IS NULL OR expires_at>now())', [id]);
+      const { rows } = await db.query(`SELECT t.payload FROM hermes_oidc_adapter t WHERE t.model_id=$1 AND (t.expires_at IS NULL OR t.expires_at>now()) AND ${ACTIVE_POLICY}`, [id]);
       return rows[0]?.payload || undefined;
     }
     async findByUid(uid) { return this.#findBy('uid', uid); }
     async findByUserCode(userCode) { return this.#findBy('user_code', userCode); }
     async #findBy(column, value) {
       if (!['uid', 'user_code'].includes(column)) throw new Error('Invalid adapter lookup');
-      const { rows } = await db.query(`SELECT payload FROM hermes_oidc_adapter WHERE ${column}=$1 AND (expires_at IS NULL OR expires_at>now())`, [value]);
+      const { rows } = await db.query(`SELECT t.payload FROM hermes_oidc_adapter t WHERE t.${column}=$1 AND (t.expires_at IS NULL OR t.expires_at>now()) AND ${ACTIVE_POLICY}`, [value]);
       return rows[0]?.payload || undefined;
     }
     async consume(id) {
