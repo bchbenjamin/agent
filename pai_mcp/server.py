@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import base64
 import json
 import re
 import os
@@ -20,7 +21,7 @@ from pai_mcp.integrations import call_box_probe
 from pai_mcp.hermes_sessions import list_native_conversations as _list_native_conversations
 from pai_mcp.hermes_sessions import read_native_conversation as _read_native_conversation
 import asyncio
-from mcp.types import ToolAnnotations
+from mcp.types import ToolAnnotations, ImageContent, TextContent
 from urllib.parse import quote
 
 api_token_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -170,6 +171,46 @@ def browser_action(
     return _browser_task(node_id, ["call",session,action,encoded])
 
 
+@server.tool()
+def desktop_action(node_id: str, action: Literal["windows","apps","focus","state","click","type","key","scroll","drag","screenshot","doctor"], arguments: dict[str, Any]) -> dict[str, Any]:
+    """Operate a registered node's existing graphical desktop (including logged-in Chrome).
+    Discover windows, focus the exact app, inspect state or screenshot, then act and verify.
+    Coordinates use original full-capture pixels; desktop_result returns image dimensions.
+    Shared Wayland seat: do not interfere with the user or another agent. Close only owned tabs.
+    Uses existing terminal:execute authorization and approval checks. Poll desktop_result.
+    """
+    encoded=json.dumps(arguments,ensure_ascii=False)
+    if len(encoded.encode())>12000:raise ValueError("Desktop arguments exceed limit")
+    if action not in {"windows","apps","focus","state","click","type","key","scroll","drag","screenshot","doctor"}:
+        raise ValueError("Unsupported desktop action")
+    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"]
+    return submit_task(node_id,"exec",{"argv":launcher+[action,encoded],"timeout":45})
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def desktop_result(task_id: str) -> list[TextContent | ImageContent]:
+    """Read an owned desktop task, including a real MCP image for screenshots.
+    Poll until complete. Convert image pixel x/y to capture pixels using the returned dimensions.
+    Do not repeat input actions while a task is pending.
+    """
+    task=get_task(task_id)
+    if task.get("status")!="completed":
+        return [TextContent(type="text",text=json.dumps({"status":task.get("status"),"error":task.get("error")}))]
+    payload=task.get("payload") or {}
+    argv=payload.get("argv") or []
+    if not isinstance(argv,list) or len(argv)!=5 or "hermes-desktop" not in argv[2]:
+        raise ValueError("Not a desktop controller task")
+    data=json.loads(task["result"]["stdout"])
+    image=data.pop("image",None)
+    if image:
+        encoded=image.pop("base64")
+        if image.get("mime")!="image/jpeg" or len(encoded)>24000 or not base64.b64decode(encoded,validate=True).startswith(b"\xff\xd8"):
+            raise ValueError("Invalid desktop image")
+        data["image_metadata"]=image
+        return [TextContent(type="text",text=json.dumps(data)),ImageContent(type="image",data=encoded,mimeType="image/jpeg")]
+    return [TextContent(type="text",text=json.dumps(data,ensure_ascii=False))]
+
+
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def list_shared_capabilities() -> dict[str, Any]:
     """Discover reviewed native integrations, shared skills and deployment limits.
@@ -181,6 +222,33 @@ def list_shared_capabilities() -> dict[str, Any]:
     catalog["capabilities"] = [row for row in catalog["capabilities"]
         if row["scope"] is None or row["scope"] in scopes or "nodes:admin" in scopes]
     return catalog
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def discover_addons(query: str = "") -> dict[str, Any]:
+    """Find relevant permitted add-ons and exact invocation routes before improvising.
+    Includes native integrations, registered skills, and node tools. Catalog state is not live health.
+    """
+    if len(query)>200:raise ValueError("Query too long")
+    rows=list_shared_capabilities()["capabilities"]
+    routes={
+        "computer-use-linux": ["desktop_action","desktop_result"],
+        "browser": ["browser_fetch","browser_start","browser_action","get_task"],
+        "beeper": ["list_integrations","read_integration"],
+        "simular_box": ["list_integrations","read_integration","box_health_probe"],
+        "shared_memory": ["query_context","read_context_document","remember_context"],
+        "knowledge": ["submit_task","get_task"],
+        "personal_ai": ["list_nodes","get_node_status","submit_task","get_task"],
+    }
+    result=[]
+    words=query.lower().split()
+    for row in rows:
+        search=json.dumps(row).lower()
+        aliases={"computer-use-linux":"desktop click screenshot mouse keyboard graphical GUI Wayland Chrome","beeper":"Telegram WhatsApp messages chat","knowledge":"Hister Nogon documents search","simular_box":"box remote browser","browser":"web browser tabs navigate","shared_memory":"memory recall context"}
+        search+=" "+aliases.get(row["id"],"").lower()
+        if words and not any(w in search for w in words):continue
+        result.append({**row,"tools":routes.get(row["id"],["read_shared_skill"] if row["kind"]=="skill" else [])})
+    return {"addons":result,"next_step":"Use the named tool, check node/integration readiness and preserve existing scopes. For skill entries load only the relevant file. Do not assume catalog state guarantees runtime readiness."}
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
