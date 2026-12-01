@@ -68,6 +68,42 @@ raise SystemExit('Could not fit screenshot within task result limit')
     p=subprocess.run(["/usr/bin/python3","-c",helper],input=r.stdout,capture_output=True,timeout=15,check=True)
     return json.loads(p.stdout)
 
+def native_call(env, tool, args):
+    """Use the pinned, native wlroots protocol backend; never replay portal input."""
+    exe=Path.home()/".local/bin/wayland-mcp"
+    r=subprocess.run([str(exe),"--tools","desktop_info,click,type_text,key,scroll,drag","call",tool,json.dumps(args)],env=env,capture_output=True,text=True,timeout=15)
+    if r.returncode:
+        raise RuntimeError("Native Wayland action failed; inspect the desktop before retrying: "+r.stderr[:350])
+    return json.loads(r.stdout)
+
+def native_input(action, args, env):
+    layout=native_call(env,"desktop_info",{})
+    outputs=layout.get("outputs",[])
+    if len(outputs)!=1 or outputs[0].get("transform")!="Normal" or outputs[0].get("scale")!=1.0 or outputs[0].get("logical",{}).get("x")!=0 or outputs[0].get("logical",{}).get("y")!=0:
+        raise RuntimeError("Native input requires a single unrotated 1x output; inspect layout")
+    bounds=outputs[0]["logical"]
+    def point(x,y):
+        if not 0<=x<bounds["width"] or not 0<=y<bounds["height"]:
+            raise ValueError("Point outside desktop")
+        return {"x":x,"y":y,"space":"logical"}
+    if action=="click":
+        a=point(args["x"],args["y"])
+        if "button" in args:a["button"]=args["button"]
+        if "click_count" in args:
+            if not 1<=args["click_count"]<=3:raise ValueError("Click count 1–3")
+            a["count"]=args["click_count"]
+        return native_call(env,"click",a)
+    if action=="type":return native_call(env,"type_text",{"text":args["text"],"mode":"keys"})
+    if action=="key":return native_call(env,"key",{"keys":args["key"].split("+")})
+    if action=="drag":return native_call(env,"drag",{"from":point(args["start_x"],args["start_y"]),"to":point(args["end_x"],args["end_y"])})
+    direction=args["direction"]
+    pages=args.get("pages",1)
+    if direction not in ("up","down","left","right") or not 1<=pages<=10:raise ValueError("Invalid scroll direction or pages")
+    delta={"up":(0,-1),"down":(0,1),"left":(-1,0),"right":(1,0)}[direction]
+    a={"dx":delta[0]*pages*3,"dy":delta[1]*pages*3}
+    if "x" in args and "y" in args:a.update(point(args["x"],args["y"]))
+    return native_call(env,"scroll",a)
+
 async def invoke(action,args):
     name,args=validated(action,args)
     env=environment()
@@ -78,6 +114,22 @@ async def invoke(action,args):
         async with ClientSession(r,w) as s:
             await s.initialize()
             schemas={t.name:t.inputSchema for t in (await s.list_tools()).tools}
+            if action in ("click","type","key","scroll","drag") and (Path.home()/".local/bin/wayland-mcp").is_file():
+                # Shared seat: require a unique, explicitly named window and verify focus
+                # before each native input. Do not retry if input may already have happened.
+                title=args.get("window_title") or args.get("title")
+                if not title:raise ValueError("Native input requires exact window_title from windows")
+                windows=await s.call_tool("list_windows",{})
+                if windows.isError:raise RuntimeError("Cannot verify focused window")
+                current=json.loads(next(x.text for x in windows.content if x.type=="text"))
+                matches=[w for w in current.get("windows",[]) if w.get("title")==title]
+                if len(matches)!=1 or not matches[0].get("focused"):
+                    raise RuntimeError("Target must be unique and already focused; use focus and fresh screenshot")
+                native_args={k:v for k,v in args.items() if k not in ("window_title","title","screenshot_after")}
+                if set(native_args)&{"app_id","pid","name","role","element_identifier"}:
+                    raise ValueError("Use exact window_title and pixel coordinates for native input")
+                result=native_input(action,native_args,env)
+                return {"ok":result.get("ok",True) is not False,"action":action,"backend":"wayland-mcp","result":result}
             if name not in schemas or set(args)-set(schemas[name].get("properties",{})):
                 raise RuntimeError("Installed desktop backend does not support these arguments")
             result=await s.call_tool(name,args)
