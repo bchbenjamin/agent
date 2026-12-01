@@ -150,3 +150,5 @@ restore, not the complete native Hermes runtime or remote desktop federation.
 No private operational data, raw tokens or encryption keys belong in Git.
 
 - [Curated shared skill stack](docs/deployment/skill-stack.md)
+
+- [Box-parity tools, native Playwright and private desktop viewer](docs/deployment/box-parity.md)

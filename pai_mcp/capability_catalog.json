@@ -42,9 +42,9 @@
     {
       "id": "beeper",
       "kind": "native-mcp",
-      "access": "native CLI and local fixed read bridge verified; root-managed socket installation blocked by remote privilege policy",
+      "access": "external read_integration verified: eight accounts and Telegram search",
       "scope": "beeper:read",
-      "state": "headless-ready-external-bridge-staged",
+      "state": "external-headless-bridge-verified",
       "dependencies": [
         "Beeper CLI 0.6.4",
         "Beeper Server 4.3.366",
@@ -55,9 +55,9 @@
     {
       "id": "computer-use-linux",
       "kind": "native-mcp",
-      "access": "owner node hermes-desktop helper: native Wayland screenshot, focus, click and typing verified; desktop_action/desktop_result external upgrade staged",
+      "access": "desktop controller and 6-step plan verified on Pi; previous 21-tool external upgrade live; new desktop_plan wrapper staged",
       "scope": "terminal:execute",
-      "state": "desktop-controller-live-external-tools-staged",
+      "state": "desktop-live-plan-wrapper-staged",
       "dependencies": [
         "computer-use-linux",
         "wayland-mcp v0.5.2 ARM64",
@@ -71,7 +71,7 @@
     {
       "id": "browser",
       "kind": "node-tool",
-      "access": "hermes-browser via authorized exec; typed wrappers staged",
+      "access": "isolated controller and typed wrappers installed; HTTP navigation unresolved; native Playwright extension-mode alternative installed",
       "scope": "terminal:execute",
       "state": "http-navigation-blocked",
       "dependencies": [
@@ -97,9 +97,9 @@
     {
       "id": "unslop-anything",
       "kind": "skill",
-      "access": "native skill installed and discovery verified; external shared skill reader staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
       "scope": "context:read",
-      "state": "native-enabled-external-staged",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "Unslop 3.3.1",
         "Node >=18 for optional detector"
@@ -123,8 +123,8 @@
       "id": "addy-ci-cd",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
         "guidance-only"
@@ -135,8 +135,8 @@
       "id": "addy-documentation",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
         "guidance-only"
@@ -147,8 +147,8 @@
       "id": "addy-security",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
         "guidance-only"
@@ -159,8 +159,8 @@
       "id": "anthropic-webapp-testing",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/anthropics/skills@e4bb5d960d87",
         "not-installed"
@@ -171,8 +171,8 @@
       "id": "archify",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/tt-a1i/archify@f52dc31789b8",
         "not-installed"
@@ -183,8 +183,8 @@
       "id": "graphify",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/Graphify-Labs/graphify@5d962d2da8a9",
         "not-installed"
@@ -195,8 +195,8 @@
       "id": "matt-architecture",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/mattpocock/skills@adadb05629fd",
         "guidance-only"
@@ -207,8 +207,8 @@
       "id": "matt-debug",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/mattpocock/skills@adadb05629fd",
         "guidance-only"
@@ -219,8 +219,8 @@
       "id": "ponytail",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/DietrichGebert/ponytail@ebd8654c2c62",
         "guidance-only"
@@ -231,8 +231,8 @@
       "id": "superpowers-planning",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/obra/superpowers@22f0b463e7a5",
         "guidance-only"
@@ -243,8 +243,8 @@
       "id": "superpowers-tdd",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/obra/superpowers@22f0b463e7a5",
         "guidance-only"
@@ -255,8 +255,8 @@
       "id": "superpowers-verification",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/obra/superpowers@22f0b463e7a5",
         "guidance-only"
@@ -267,8 +267,8 @@
       "id": "taste-skill",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/Leonxlnx/taste-skill@952435f63ace",
         "not-installed"
@@ -279,8 +279,8 @@
       "id": "ui-ux-pro-max",
       "kind": "skill",
       "scope": "context:read",
-      "access": "curated native guidance installed and discovery verified; external reader staged",
-      "state": "native-enabled-external-staged",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
       "dependencies": [
         "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@8dcc92c1970f",
         "not-installed"
@@ -311,6 +311,46 @@
         "existing Telegram gateway"
       ],
       "doc": "docs/deployment/centralized-oauth.md"
+    },
+    {
+      "id": "filesystem",
+      "kind": "node-tool",
+      "scope": "files:read",
+      "access": "bounded project-root file controller live via authorized exec; external file_action wrapper staged",
+      "state": "local-verified",
+      "dependencies": [
+        "Python stdlib",
+        "existing terminal and files scopes"
+      ],
+      "doc": "docs/deployment/box-parity.md"
+    },
+    {
+      "id": "playwright",
+      "kind": "native-mcp",
+      "scope": "terminal:execute",
+      "access": "native profile stdio configured; owner must install and authorize extension before use; no external direct proxy",
+      "state": "server-discovery-verified-extension-pending",
+      "dependencies": [
+        "@playwright/mcp 0.0.86",
+        "Hermes Node 26.12.1",
+        "existing Chrome",
+        "official Playwright extension"
+      ],
+      "doc": "docs/deployment/box-parity.md"
+    },
+    {
+      "id": "desktop-viewer",
+      "kind": "owner-ui",
+      "scope": null,
+      "access": "private loopback noVNC viewer over authorized SSH tunnel; no public endpoint",
+      "state": "dependencies-installed-acceptance-pending",
+      "dependencies": [
+        "noVNC 1.7.0",
+        "websockify 0.13.0",
+        "existing WayVNC",
+        "SSH"
+      ],
+      "doc": "docs/deployment/box-parity.md"
     }
   ]
 }
