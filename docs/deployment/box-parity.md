@@ -74,3 +74,5 @@ returned HTTP 200, only 127.0.0.1:6080 listened, WebSocket upgraded with HTTP
 101, and the proxied WayVNC returned the RFB 003.008 greeting. Stopped the
 test unit; status inactive. AWARESPAN active. This did not authenticate a
 VNC user or demonstrate an actual rendered remote screen.
+
+See [browser workflow and auxiliary diagnostics](browser-workflow-diagnostics.md) for the later vision, compression and local browser acceptance results.
