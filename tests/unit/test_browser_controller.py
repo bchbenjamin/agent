@@ -46,3 +46,10 @@ def test_last_tab_closes_session(monkeypatch):
     monkeypatch.setattr(b,"tab",lambda tab:"s")
     monkeypatch.setattr(b,"tabs",lambda:[{"tab":"t"}])
     assert b.action("close",{"tab":"t"})["session_closed"]
+
+def test_qa_rejects_public_navigation():
+    b=c.Browser(None,qa=True)
+    with pytest.raises(ValueError,match="loopback"):
+        b.action("navigate",{"url":"https://example.com"})
+    with pytest.raises(ValueError,match="loopback"):
+        c.fetch("https://example.com",qa=True)

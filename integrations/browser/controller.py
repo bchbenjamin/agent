@@ -15,6 +15,7 @@ import socketserver
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -57,10 +58,13 @@ def positive_ref(ref):
 
 
 class PipeCDP:
-    def __init__(self, profile: Path, log, headed=False):
+    def __init__(self, profile: Path, log, headed=False, qa=False):
         flags = ["--remote-debugging-pipe", f"--user-data-dir={profile}",
                  "--no-first-run", "--no-default-browser-check",
                  "--disable-background-mode", "--window-size=1000,760"]
+        if qa:
+            # Disposable localhost QA only: no owner credentials or existing keyring.
+            flags += ["--password-store=basic"]
         if not headed:
             flags += ["--headless"]
         # Map the pipe descriptors exactly as required by Chromium. No user
@@ -130,8 +134,9 @@ name:(e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.innerText||
 
 
 class Browser:
-    def __init__(self, cdp):
+    def __init__(self, cdp, qa=False):
         self.cdp = cdp
+        self.qa = qa
         self.attached = {}
         self.worlds = {}
         self.snapshots = {}
@@ -178,6 +183,8 @@ class Browser:
             return {"tabs":self.tabs()}
         if op == "navigate":
             url=check_url(a.get("url"))
+            if self.qa and urlsplit(url).hostname not in {"127.0.0.1","::1"}:
+                raise ValueError("Disposable QA mode accepts literal loopback fixture URLs only")
             tab=a.get("tab")
             if tab is None:
                 tabs=self.tabs()
@@ -248,9 +255,16 @@ e.focus();return document.activeElement===e;}})()""")
         raise ValueError("Unsupported browser action")
 
 
-def serve(session, headed):
+def serve(session, headed, qa=False):
+    if qa:
+        if headed:
+            raise ValueError("Disposable QA mode is headless only")
+        with tempfile.TemporaryDirectory(prefix="qa-",dir=runtime()) as temporary:
+            return _serve(session,headed,Path(temporary)/"profile",qa=True)
+    return _serve(session,headed,Path.home()/".local/share/hermes-browser/profile")
+
+def _serve(session, headed, profile, qa=False):
     path=sockpath(session)
-    profile=Path.home()/".local/share/hermes-browser/profile"
     profile.mkdir(parents=True,exist_ok=True,mode=0o700)
     if profile.is_symlink() or profile.stat().st_uid != os.getuid() or profile.stat().st_mode & 0o077:
         raise RuntimeError("Browser profile is not private")
@@ -259,10 +273,10 @@ def serve(session, headed):
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         os.umask(0o077)
         with (runtime()/f"{session}.log").open("wb") as log:
-            cdp=PipeCDP(profile,log,headed)
+            cdp=PipeCDP(profile,log,headed,qa=qa)
             try:
                 cdp.call("Browser.getVersion",timeout=15)
-                browser=Browser(cdp)
+                browser=Browser(cdp,qa=qa)
                 # Verify a live renderer, not merely a working browser process.
                 tab=browser.tabs()[0]["tab"]
                 assert browser.eval(tab,"1+1",fresh=True)==2
@@ -306,7 +320,8 @@ def request(session, op, args):
             return json.loads(f.readline(MAX_RESPONSE+1))
 
 
-def start(headed=False):
+def start(headed=False, qa=False):
+    if qa and headed:raise ValueError("Disposable QA mode is headless only")
     import secrets
     memory = Path("/proc/meminfo").read_text()
     available = re.search(r"^MemAvailable:\s+(\d+) kB", memory, re.MULTILINE)
@@ -320,6 +335,7 @@ def start(headed=False):
           "--property=MemoryMax=1100M","--property=KillMode=control-group",
           sys.executable,str(Path(__file__).resolve()),"serve",session]
     if headed: args.append("--headed")
+    if qa: args.append("--qa")
     r=subprocess.run(args,capture_output=True,text=True,timeout=10)
     if r.returncode:raise RuntimeError("Could not launch owner browser unit")
     deadline=time.monotonic()+25
@@ -329,13 +345,15 @@ def start(headed=False):
             if result.get("ok"):return {"session":session,**result,"idle_seconds":IDLE_SECONDS}
         except (OSError,ValueError): pass
         time.sleep(.3)
+    subprocess.run(["systemctl","--user","stop","hermes-browser-"+session+".service"],capture_output=True,timeout=10)
     raise RuntimeError("Chrome session did not become ready; inspect owner unit journal")
 
 
-def fetch(url, headed=False):
+def fetch(url, headed=False, qa=False):
     """One-shot read; close the entire owned session even when navigation fails."""
     check_url(url)
-    session = start(headed)["session"]
+    if qa and urlsplit(url).hostname not in {"127.0.0.1","::1"}:raise ValueError("QA requires a loopback fixture URL")
+    session = (start(headed,qa=True) if qa else start(headed))["session"]
     try:
         result = request(session, "navigate", {"url":url})
         if not result.get("ok"):
@@ -351,15 +369,15 @@ def fetch(url, headed=False):
 def main():
     parser=argparse.ArgumentParser()
     sub=parser.add_subparsers(dest="cmd",required=True)
-    p=sub.add_parser("start");p.add_argument("--headed",action="store_true")
-    p=sub.add_parser("fetch");p.add_argument("url");p.add_argument("--headed",action="store_true")
-    p=sub.add_parser("serve");p.add_argument("session");p.add_argument("--headed",action="store_true")
+    p=sub.add_parser("start");p.add_argument("--headed",action="store_true");p.add_argument("--qa",action="store_true")
+    p=sub.add_parser("fetch");p.add_argument("url");p.add_argument("--headed",action="store_true");p.add_argument("--qa",action="store_true")
+    p=sub.add_parser("serve");p.add_argument("session");p.add_argument("--headed",action="store_true");p.add_argument("--qa",action="store_true")
     p=sub.add_parser("call");p.add_argument("session");p.add_argument("op",choices=["tabs","navigate","snapshot","click","type","screenshot","close"]);p.add_argument("args",nargs="?",default="{}")
     a=parser.parse_args()
     if a.cmd=="serve":
-        serve(a.session,a.headed);return
+        serve(a.session,a.headed,a.qa);return
     try:
-        out=start(a.headed) if a.cmd=="start" else fetch(a.url,a.headed) if a.cmd=="fetch" else request(a.session,a.op,json.loads(a.args))
+        out=start(a.headed,a.qa) if a.cmd=="start" else fetch(a.url,a.headed,a.qa) if a.cmd=="fetch" else request(a.session,a.op,json.loads(a.args))
         print(json.dumps(out,ensure_ascii=False))
         if not out.get("ok"):raise SystemExit(1)
     except Exception as e:
