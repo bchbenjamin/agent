@@ -195,3 +195,22 @@ one-run recovery and credential rotation procedure in
 [SSD-less recovery](ssdless-recovery.md). It checks data sources before
 creating a fresh control-plane DB and preserves old credentials in a
 root-only backup.
+
+
+### Verified native Hermes sudo behavior
+
+2026-12-01: the Pi owner applied the opt-in full-owner-sudo rule.
+An uncached `sudo -k -n id -u` probe returned exit 0 and UID 0.
+The native Hermes gateway runs as the owner UID 1000 with NoNewPrivileges=0
+and Seccomp=0. An instruction was added to the canonical profile SOUL.md:
+for owner-requested administrative work, use noninteractive sudo and verify
+its actual result rather than assuming a password is necessary. Never request
+the password through chat. Explain any proposed change to the owner's access
+policy before implementing it.
+
+The external MCP runner's separate direct privilege-escalation restriction
+remains in place. Do not confuse it with the native terminal's OS privileges.
+The native terminal tool end-to-end probe was not completed (the diagnostic
+interpreter did not load the native dependencies). No MCP service upgrade
+was performed by this diagnostic. The policy text was updated on disk;
+application by an already-running conversation has not been verified.
