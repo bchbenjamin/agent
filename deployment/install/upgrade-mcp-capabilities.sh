@@ -28,7 +28,7 @@ done < <(find "$repo/pai_mcp/shared_skills" -type f -print0)
 (cd "$live" && "$live/.venv/bin/python" - <<'PY'
 from pai_mcp.server import server
 names={t.name for t in server._tool_manager.list_tools()}
-assert {"discover_addons","desktop_action","desktop_result","desktop_plan","file_action","read_shared_skill"}.issubset(names)
+assert {"discover_addons","desktop_action","desktop_result","desktop_plan","file_action","read_shared_skill","read_owner_soul"}.issubset(names)
 print("Tool registration verified:",len(names))
 PY
 )

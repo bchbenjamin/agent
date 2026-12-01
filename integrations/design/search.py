@@ -3,6 +3,7 @@
 import argparse,csv,json,re
 from pathlib import Path
 DOMAINS={k:k+".csv" for k in ("styles","colors","typography","products","ux-guidelines","motion","charts")}
+DOMAINS["components"]="components.csv"
 DOMAINS.update({k:"stacks/"+k+".csv" for k in ("react","shadcn","html-tailwind")})
 def search(root,domain,query,limit=3):
     if domain not in DOMAINS or not isinstance(query,str) or not 1<=len(query)<=200 or type(limit)is not int or not 1<=limit<=5:raise ValueError("Invalid search")

@@ -380,13 +380,25 @@
       "id": "ui-design-catalog",
       "kind": "skill",
       "scope": "context:read",
-      "access": "Native skill discovery verified on pi5; external shared-skill update staged; hermes-design-search live, colors/dashboard returned 3 matches",
+      "access": "Native skill discovery verified on pi5; external shared-skill update staged; hermes-design-search live, colors/dashboard returned 3 matches; additional local eight-library component reference index",
       "state": "native-enabled-external-staged",
       "dependencies": [
         "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@a45cc5703bdf",
         "local stdlib search; upstream generator not installed"
       ],
       "doc": "docs/deployment/design-stack.md"
+    },
+    {
+      "id": "owner-soul",
+      "kind": "node-tool",
+      "scope": "context:read",
+      "access": "read_owner_soul uses existing owner exec with context:read and terminal:execute; fixed path, bounded read; source ready, external installation pending",
+      "state": "source-ready",
+      "dependencies": [
+        "Pi native SOUL.md",
+        "existing owner task runner"
+      ],
+      "doc": "docs/deployment/owner-soul.md"
     }
   ]
 }

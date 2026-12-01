@@ -51,6 +51,7 @@ def test_official_mcp_server_registers_expected_tools():
         "discover_addons",
         "list_shared_capabilities",
         "read_shared_skill",
+        "read_owner_soul",
         "get_task",
         "query_context",
         "client_capabilities",

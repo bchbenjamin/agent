@@ -37,3 +37,12 @@ The shared registry now contains 18 pinned skill entries. This count
 excludes other native-only skills. Upstream references are data/guidance;
 the full upstream executables are not installed. External MCP registration
 remains staged until the authorized capability upgrade.
+
+## Component references
+
+Eight additional reviewed public UI catalogs are available in
+[component-libraries.md](../../pai_mcp/shared_skills/ui-design-catalog/reference/component-libraries.md)
+and the local search helper's components domain. The index is authored
+metadata, not part of the 930 upstream rows. No paid source, auto-install,
+or external MCP connection is included. Preserve individual licenses and
+project design tokens; install only needed components in each project.
