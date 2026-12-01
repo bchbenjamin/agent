@@ -288,7 +288,8 @@ def query_context(query: str, limit: int = 10) -> dict[str, Any]:
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def client_capabilities() -> dict[str, Any]:
     """Inspect your authenticated identity and scopes. Discover available nodes separately."""
-    return _api("GET", "/v1/auth/me")
+    identity = _api("GET", "/v1/auth/me")
+    return {**identity, "addon_discovery": "Call discover_addons(query) for applicable scoped integrations and skills; then use its exact tool routes."}
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))

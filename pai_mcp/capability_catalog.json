@@ -55,15 +55,18 @@
     {
       "id": "computer-use-linux",
       "kind": "native-mcp",
-      "access": "owner-local stdio; terminal path subject to scope",
+      "access": "owner node hermes-desktop helper: native Wayland screenshot, focus, click and typing verified; desktop_action/desktop_result external upgrade staged",
       "scope": "terminal:execute",
-      "state": "partial-wayland-support",
+      "state": "desktop-controller-live-external-tools-staged",
       "dependencies": [
         "computer-use-linux",
-        "Wayland",
-        "AT-SPI"
+        "wayland-mcp v0.5.2 ARM64",
+        "grim",
+        "system Python Pillow",
+        "AT-SPI",
+        "Labwc shared seat"
       ],
-      "doc": "docs/deployment/browser-control.md"
+      "doc": "docs/deployment/desktop-control.md"
     },
     {
       "id": "browser",

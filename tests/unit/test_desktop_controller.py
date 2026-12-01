@@ -1,0 +1,38 @@
+import json,base64
+import pytest
+from integrations.desktop import controller as c
+from pai_mcp import server as m
+
+def test_exact_window_selector_translation():
+    name,args=c.validated("focus",{"window_title":"fixture"})
+    assert name=="activate_window" and args["title"]=="fixture"
+    assert args["screenshot_after"] is False
+    with pytest.raises(ValueError):
+        c.validated("click",{"screenshot_file_path":"/etc/shadow"})
+
+def test_native_click_maps_single_output_and_rejects_outside(monkeypatch):
+    calls=[]
+    def call(env,tool,args):
+        calls.append((tool,args))
+        if tool=="desktop_info":
+            return {"outputs":[{"transform":"Normal","scale":1.0,"logical":{"x":0,"y":0,"width":1440,"height":900}}]}
+        return {"dispatched":True}
+    monkeypatch.setattr(c,"native_call",call)
+    assert c.native_input("click",{"x":320,"y":131},{})["dispatched"]
+    assert calls[-1]==("click",{"x":320,"y":131,"space":"logical"})
+    with pytest.raises(ValueError):c.native_input("click",{"x":1440,"y":0},{})
+    assert calls[-1][0]=="desktop_info"
+
+def test_desktop_result_image_content(monkeypatch):
+    jpeg=base64.b64encode(b"\xff\xd8test").decode()
+    monkeypatch.setattr(m,"get_task",lambda task_id:{"status":"completed","payload":{"argv":["python3","-c","hermes-desktop","screenshot","{}"]},"result":{"stdout":json.dumps({"ok":True,"image":{"mime":"image/jpeg","base64":jpeg,"image_width":480,"image_height":300,"capture_width":1440,"capture_height":900}})}})
+    out=m.desktop_result("task")
+    assert out[1].type=="image" and out[1].data==jpeg
+    assert json.loads(out[0].text)["image_metadata"]["capture_width"]==1440
+
+def test_discovery_scope_and_routes(monkeypatch):
+    monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read","terminal:execute"]})
+    r=m.discover_addons("desktop")
+    row=next(x for x in r["addons"] if x["id"]=="computer-use-linux")
+    assert row["tools"]==["desktop_action","desktop_result"]
+    assert not any(x["id"]=="beeper" for x in m.discover_addons()["addons"])
