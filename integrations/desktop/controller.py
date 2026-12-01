@@ -12,10 +12,10 @@ ACTIONS = {
     "apps": ("list_apps", set()),
     "focus": ("activate_window", {"app_id","pid","window_title","wm_class"}),
     "state": ("get_app_state", {"app_id","pid","app_name_or_bundle_identifier"}),
-    "click": ("click", {"x","y","app_id","pid","window_title","button","click_count","name","role","element_identifier"}),
+    "click": ("click", {"x","y","app_id","pid","window_title","button","click_count","name","role"}),
     "type": ("type_text", {"text","app_id","pid","window_title","name","role","element_identifier"}),
     "key": ("press_key", {"key","app_id","pid","window_title"}),
-    "scroll": ("scroll", {"direction","amount","x","y","app_id","pid","window_title"}),
+    "scroll": ("scroll", {"direction","pages","x","y","app_id","pid","window_title"}),
     "drag": ("drag", {"start_x","start_y","end_x","end_y","app_id","pid","window_title"}),
     "screenshot": (None,set()),
     "doctor": ("doctor",set()),
@@ -29,10 +29,13 @@ def validated(action, args):
     for k,v in args.items():
         if k in ("x","y","start_x","start_y","end_x","end_y"):
             if type(v) is not int or not 0<=v<=16384:raise ValueError("Coordinates must be capture pixels")
-        elif k in ("pid","amount","click_count"):
+        elif k in ("pid","pages","click_count"):
             if type(v) is not int or not 1<=v<=1000000:raise ValueError("Invalid numeric argument")
         elif not isinstance(v,str) or not v or len(v)>(4000 if k=="text" else 512) or "\x00" in v:
             raise ValueError("Invalid text argument")
+    if action in ("focus","type","key") and "window_title" in args:
+        args={**args,"title":args["window_title"]}
+        del args["window_title"]
     if action=="state":
         args={**args,"include_screenshot":False,"interactive_only":True,"max_nodes":150}
     if action in ("click","type","key","scroll","drag","focus"):
@@ -90,6 +93,8 @@ def main():
         print(json.dumps(result,ensure_ascii=False))
         if not result["ok"]:raise SystemExit(1)
     except Exception as e:
+        while isinstance(e,BaseExceptionGroup) and e.exceptions:
+            e=e.exceptions[0]
         print(json.dumps({"ok":False,"error":str(e)[:500]}))
         raise SystemExit(1)
 if __name__=="__main__":main()
