@@ -342,8 +342,8 @@
       "id": "desktop-viewer",
       "kind": "owner-ui",
       "scope": null,
-      "access": "private loopback noVNC viewer over authorized SSH tunnel; no public endpoint",
-      "state": "dependencies-installed-acceptance-pending",
+      "access": "owner-local hermes-viewer start/stop; noVNC HTML and WebSocket/RFB transport verified; SSH tunnel and owner VNC login required",
+      "state": "loopback-transport-verified-owner-login-pending",
       "dependencies": [
         "noVNC 1.7.0",
         "websockify 0.13.0",

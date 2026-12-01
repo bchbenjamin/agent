@@ -67,3 +67,10 @@ no unauthenticated type 1 was advertised. Its existing listener is on
 change the owner's existing setup. Actual end-user viewer login and RFB
 security-type compatibility require acceptance. A browser viewer is not
 a ChatGPT embedded MCP App.
+
+
+Live viewer transport acceptance on pi5: helper launch succeeded, noVNC HTML
+returned HTTP 200, only 127.0.0.1:6080 listened, WebSocket upgraded with HTTP
+101, and the proxied WayVNC returned the RFB 003.008 greeting. Stopped the
+test unit; status inactive. AWARESPAN active. This did not authenticate a
+VNC user or demonstrate an actual rendered remote screen.
