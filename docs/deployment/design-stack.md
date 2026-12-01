@@ -26,3 +26,14 @@ authorized design-file workflows, not a mandatory local deployment.
 
 Native skill paths are ~/.hermes-pi/skills; helper ~/.local/bin/hermes-design-search.
 External shared-skill updates require the reviewed MCP capability upgrade.
+
+## Verified installation
+
+All three new skills were installed in the Pi native profile and reported
+enabled by Hermes. The catalog contains ten pinned CSV files and 930 rows
+across styles, palettes, typography, product, UX, motion, charts and three
+web stacks. A live colors/dashboard query returned three results.
+The shared registry now contains 18 pinned skill entries. This count
+excludes other native-only skills. Upstream references are data/guidance;
+the full upstream executables are not installed. External MCP registration
+remains staged until the authorized capability upgrade.

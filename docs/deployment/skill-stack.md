@@ -63,3 +63,5 @@ Review and pin revisions before refreshing, keep licenses and provenance,
 run registry tests, verify native discovery and update this runbook and
 capability_catalog.json in the same change. Do not bulk install the
 Awesome Claude Skills catalog or automatically update executable packages.
+
+See [frontend design stack](design-stack.md) for three additional pinned design entries and verified local catalog search.

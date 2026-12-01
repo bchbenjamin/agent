@@ -80,3 +80,14 @@ post-change compaction are not yet verified; no gateway restart performed.
 Do not advertise a complete repair: vision needs a verified available
 vision-capable deployment, and real browser/long-session acceptance remains
 pending. Preserve the user's existing authorization and application sessions.
+
+## Subsequent browser repair
+
+See [disposable localhost QA](browser-control.md#disposable-local-frontend-qa-2026-12-01).
+The local form path is now verified in a disposable, credential-free
+headless profile. This does not resolve the owner keyring prompt or
+prove authenticated browser attachment. The GCP SSH probe returned
+255, preventing a live provider inventory/diagnostic; the previous
+synthetic vision 503 remains unresolved. Compression tuning was not
+retested against a long conversation. No inference provider, credentials,
+or authentication boundaries were changed.

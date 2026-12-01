@@ -71,9 +71,9 @@
     {
       "id": "browser",
       "kind": "node-tool",
-      "access": "isolated controller and typed wrappers installed; HTTP navigation unresolved; native Playwright extension-mode alternative installed",
+      "access": "Disposable headless localhost QA verified: navigate/snapshot/type/click/HTTP POST/close; existing credential profile remains unchanged",
       "scope": "terminal:execute",
-      "state": "http-navigation-blocked",
+      "state": "localhost-qa-verified-authenticated-profile-pending",
       "dependencies": [
         "Chrome ARM64",
         "Python",
@@ -356,8 +356,8 @@
       "id": "impeccable",
       "kind": "skill",
       "scope": "context:read",
-      "access": "reviewed design guidance; native install pending; external deployment staged",
-      "state": "source-ready",
+      "access": "Native skill discovery verified on pi5; external shared-skill update staged",
+      "state": "native-enabled-external-staged",
       "dependencies": [
         "https://github.com/pbakaus/impeccable@d0a9235405a0",
         "not-installed"
@@ -368,8 +368,8 @@
       "id": "emil-design-eng",
       "kind": "skill",
       "scope": "context:read",
-      "access": "reviewed design guidance; native install pending; external deployment staged",
-      "state": "source-ready",
+      "access": "Native skill discovery verified on pi5; external shared-skill update staged",
+      "state": "native-enabled-external-staged",
       "dependencies": [
         "https://github.com/emilkowalski/skills@cdc447ac47ad",
         "not-installed"
@@ -380,8 +380,8 @@
       "id": "ui-design-catalog",
       "kind": "skill",
       "scope": "context:read",
-      "access": "reviewed design guidance; native install pending; external deployment staged",
-      "state": "source-ready",
+      "access": "Native skill discovery verified on pi5; external shared-skill update staged; hermes-design-search live, colors/dashboard returned 3 matches",
+      "state": "native-enabled-external-staged",
       "dependencies": [
         "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@a45cc5703bdf",
         "local stdlib search; upstream generator not installed"

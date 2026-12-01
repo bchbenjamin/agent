@@ -85,3 +85,38 @@ the reason. Session expiry is a backup, not normal cleanup. The external MCP
 instructions carry this policy; clients may need to reconnect after an
 authorized server upgrade. This is agent guidance, not universal automatic
 enforcement on browsers outside the isolated controller.
+
+## Disposable local frontend QA (2026-12-01)
+
+The current desktop has an Unlock Keyring prompt. A controlled A/B test
+with fresh temporary headless Chrome profiles found that the normal
+credential-store configuration timed out at 22 seconds without any
+HTTP request. A separate no-saved-credentials fixture using the basic
+store loaded the local page in 911ms. Both tests retained Chrome's
+normal sandbox. The existing keyring and personal profile were not
+unlocked, modified or reused.
+
+The new explicit `--qa` mode creates a disposable profile in the private
+runtime directory, headless only, and accepts literal loopback fixture
+URLs for explicit navigation. This is for trusted local development
+fixtures without credentials, not arbitrary website access or security
+verification. Do not use it for authentication or private sessions.
+This URL check is not a general network isolation boundary; only test
+local pages you control.
+
+```sh
+hermes-browser start --qa
+hermes-browser fetch http://127.0.0.1:3000/ --qa
+```
+
+Live acceptance through the actual installed helper: start, navigate to
+local HTTP form, snapshot, type synthetic text, fresh snapshot, click
+submit, verify received POST, close and observe socket removed. No
+personal Chrome tabs were used. Existing persistent profile mode is
+unchanged and may still need owner keyring authentication. Playwright
+attachment is not verified. Failed startup now stops the task-owned unit.
+
+The existing external browser wrapper has not been changed to expose QA
+mode; native agents can use the installed helper, cloud clients can use
+existing authorized exec. 17 targeted regression tests passed across
+browser, cleanup, workflow and design registry/search.
