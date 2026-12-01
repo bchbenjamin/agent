@@ -392,8 +392,8 @@
       "id": "owner-soul",
       "kind": "node-tool",
       "scope": "context:read",
-      "access": "read_owner_soul uses existing owner exec with context:read and terminal:execute; fixed path, bounded read; source ready, external installation pending",
-      "state": "source-ready",
+      "access": "Current owner SOUL reader verified directly on pi5; external tool registration pending; requires context:read and terminal:execute",
+      "state": "native-read-verified-external-wrapper-staged",
       "dependencies": [
         "Pi native SOUL.md",
         "existing owner task runner"

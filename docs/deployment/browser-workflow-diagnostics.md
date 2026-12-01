@@ -91,3 +91,24 @@ prove authenticated browser attachment. The GCP SSH probe returned
 synthetic vision 503 remains unresolved. Compression tuning was not
 retested against a long conversation. No inference provider, credentials,
 or authentication boundaries were changed.
+
+## Keyring follow-up (2026-12-01)
+
+Secret Service metadata confirms the default collection is locked and
+contains one item; its secret contents and identity were not retrieved.
+An Unlock Keyring dialog is present, and Chrome has zero running processes.
+A local encrypted-keyring backup attempt was blocked by the tool safety
+boundary; no backup, reset, password change, deletion, unlock attempt or
+credential-store change was completed. Preserve the original keyring.
+The old password is unknown, so an ordinary password change cannot be
+assumed possible. A reset must be explicitly understood as potentially
+invalidating browser cookies/saved credentials and requiring fresh login.
+Do not weaken the authenticated Chrome profile's credential storage to
+avoid prompts. Reference: https://help.gnome.org/seahorse/keyring-update-password.html
+and Chromium security documentation
+https://github.com/chromium/chromium/blob/main/docs/security/faq.md.
+
+Gateway health on the private GCP route returned HTTP 200, but SSH
+previously returned exit 255. Health is not a vision-capability test;
+vision 503 remains uncorrected, post-tuning compaction and authenticated
+Playwright attachment remain unverified. AWARESPAN/API/MCP/node active.

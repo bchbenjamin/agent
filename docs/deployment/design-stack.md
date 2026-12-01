@@ -46,3 +46,9 @@ and the local search helper's components domain. The index is authored
 metadata, not part of the 930 upstream rows. No paid source, auto-install,
 or external MCP connection is included. Preserve individual licenses and
 project design tokens; install only needed components in each project.
+
+Native acceptance: the eight-entry component index and updated catalog
+helper were installed; a dashboard/charts lookup returned BoardUI, Arc UI
+and Evil Charts. The native SOUL now directs agents to consult this index
+for applicable frontend tasks. No external service/account or project
+dependency was added. Thirteen targeted regression tests passed.

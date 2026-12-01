@@ -23,3 +23,23 @@ web content or third-party skills.
 The MCP change requires the reviewed capability upgrade. Older clients
 may need to refresh tools. Until deployment, an authorized owner exec
 can read the exact SOUL.md; do not claim new tool availability prematurely.
+
+## Native acceptance (2026-12-01)
+
+Updated the canonical owner profile with the explicit self-update workflow,
+including documentation, tests, dependency inventory, live verification and
+the component reference. The prior SOUL was preserved in an owner-only backup.
+The exact bounded reader from the MCP source was exercised on pi5 and its
+SHA-256 matched the current 5,800-byte file. The native profile is updated;
+the live external server does not yet register read_owner_soul. No service
+restart or access-policy change occurred.
+
+For the next authorized deployment use the existing reviewed command:
+
+    cd ~/personal-ai-infrastructure
+    git pull --ff-only origin auth-centralization
+    sudo -n bash deployment/install/upgrade-mcp-capabilities.sh
+
+The upgrade also includes earlier staged desktop_plan and file_action
+wrappers. A connected client must discover the newly installed tools;
+initialization instructions alone do not prove client compliance.
