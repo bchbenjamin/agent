@@ -21,7 +21,7 @@ def provision(store, node_id, hostname, architecture, ram_mb, tailscale_ip, oper
                capabilities_json,tailscale_ip,node_token_hash,registered_at,last_seen,metadata_json)
                VALUES(?,?,?,?,?,?,?,?,?,NULL,?)""",
             (node_id, hostname, architecture, ram_mb, "worker",
-             canonical_json(["terminal", "windows", "interactive-session"] if operating_system == "windows" else ["terminal", "systemd", "context"]), tailscale_ip,
+             canonical_json(["terminal", "windows", "interactive-session", "desktop-qa"] if operating_system == "windows" else ["terminal", "systemd", "context"]), tailscale_ip,
              store.token_hash(token), utcnow(), "{}"),
         )
     AuditLogger(store=store).log("local-owner", "hermes-owner", node_id,

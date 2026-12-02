@@ -20,7 +20,7 @@ foreach ($package in @('node-agent','control-plane')) {
 & py -3 -m venv (Join-Path $base '.venv')
 if ($LASTEXITCODE -ne 0) { throw 'Python venv failed.' }
 $python = Join-Path $base '.venv/Scripts/python.exe'
-& $python -m pip install 'httpx>=0.27,<1'
+& $python -m pip install 'httpx>=0.27,<1' 'pywinauto>=0.6.9,<0.7' 'Pillow>=10,<13'
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 $secret = Read-Host 'Node credential issued locally on the Pi' -AsSecureString
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)

@@ -12,7 +12,7 @@ from ctypes import wintypes
 
 from node_agent.core.agent import NodeAgent
 
-CAPABILITIES = ["terminal", "windows", "interactive-session"]
+CAPABILITIES = ["terminal", "windows", "interactive-session", "desktop-qa"]
 MAX_OUTPUT = 32768
 
 

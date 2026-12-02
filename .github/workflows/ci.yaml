@@ -47,10 +47,12 @@ jobs:
           Remove-Item -LiteralPath node_agent,control_plane
           Copy-Item node-agent node_agent -Recurse
           Copy-Item control-plane control_plane -Recurse
-          python -m pip install pytest httpx
+          python -m pip install pytest httpx pywinauto Pillow
           python -m pytest tests/unit/test_windows_worker.py -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $tokens = $null
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'deployment/install/enroll-windows-worker.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { $errors | Format-List; exit 1 }
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'deployment/install/stop-windows-worker.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count) { $errors | Format-List; exit 1 }

@@ -23,4 +23,4 @@ def test_provision_does_not_overwrite(tmp_path):
 def test_windows_provision_capabilities(tmp_path):
     store=SQLiteStore(str(tmp_path/"db"))
     module.provision(store,"windows-test","windows","AMD64",8192,"100.92.30.35","windows")
-    assert store.get_node("windows-test")["capabilities"] == ["terminal","windows","interactive-session"]
+    assert store.get_node("windows-test")["capabilities"] == ["terminal","windows","interactive-session","desktop-qa"]
