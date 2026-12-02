@@ -54,7 +54,8 @@ def submit_task(
     required = _required_scope(body.operation, body.required_scope)
     if not ScopeValidator.has_scope(client["scopes"], required):
         raise HTTPException(403, f"Operation requires {required}")
-    if not get_store().get_node(body.target_node):
+    node = get_store().get_node(body.target_node)
+    if not node:
         raise HTTPException(404, f"Target node '{body.target_node}' is not registered")
     task_id = "task_" + secrets.token_hex(12)
     trusted_execution = is_trusted_execution_client(client)
@@ -81,6 +82,11 @@ def submit_task(
                 or set(body.payload) - {"argv", "timeout"}
             ):
                 needs_approval = True
+    if "windows" in node.get("capabilities", []):
+        if body.operation not in {"exec", "shell"}:
+            raise HTTPException(400, "Unsupported Windows operation")
+        needs_approval = True
+        trusted_execution = False
     get_store().create_task(
         {
             "task_id": task_id,
