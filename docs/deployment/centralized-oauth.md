@@ -124,3 +124,7 @@ startup failure. After an owner uses the new controls, do not roll back to
 an adapter that ignores OwnerGrantPolicy records: first enforce existing
 revocations/deadlines using an approved migration. Keep the original
 signing keys, database credentials and owner authentication intact.
+
+## Android reconnection investigation (staged)
+
+The public issuer metadata is reachable and advertises the expected RFC 9207 issuer identification. The source already uses the registered ChatGPT HTTPS callback; do not invent an Android deep link, forward credentials to an app, or weaken PKCE/state/client validation. A mobile app can complete login but fail at either browser callback or backend token exchange. The authorization-code lifetime is extended from 60 to 180 seconds to accommodate mobile browser/app switching, while remaining short-lived and single-use. New redacted service events distinguish `oauth_browser_handoff` (status, callback type, code/error presence only) and `oauth_token_exchange` (HTTP status only). Never log callback URLs, query values, credentials, assertions, tokens or cookies. This is a mitigation and diagnostic change, not proof of the reported root cause. Run the OAuth suite, deploy through the authorized GCP maintenance procedure, then reproduce on Android and inspect the matching events. If the callback and exchange succeed but the app still prompts, investigate the ChatGPT client-side completion path. The GCP Tailscale SSH session currently requires owner verification; production has not been changed.
