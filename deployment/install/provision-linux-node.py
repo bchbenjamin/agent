@@ -10,7 +10,7 @@ from control_plane.audit.logger import AuditLogger
 from control_plane.storage import SQLiteStore, canonical_json, utcnow
 
 
-def provision(store, node_id, hostname, architecture, ram_mb, tailscale_ip):
+def provision(store, node_id, hostname, architecture, ram_mb, tailscale_ip, operating_system="linux"):
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", node_id):
         raise ValueError("Invalid node ID")
     token = "pai_node_" + secrets.token_urlsafe(40)
@@ -21,7 +21,7 @@ def provision(store, node_id, hostname, architecture, ram_mb, tailscale_ip):
                capabilities_json,tailscale_ip,node_token_hash,registered_at,last_seen,metadata_json)
                VALUES(?,?,?,?,?,?,?,?,?,NULL,?)""",
             (node_id, hostname, architecture, ram_mb, "worker",
-             canonical_json(["terminal", "systemd", "context"]), tailscale_ip,
+             canonical_json(["terminal", "windows", "interactive-session", "desktop-qa"] if operating_system == "windows" else ["terminal", "systemd", "context"]), tailscale_ip,
              store.token_hash(token), utcnow(), "{}"),
         )
     AuditLogger(store=store).log("local-owner", "hermes-owner", node_id,
@@ -33,6 +33,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("node_id")
     p.add_argument("--hostname", required=True)
+    p.add_argument("--os", choices=["linux", "windows"], default="linux")
     p.add_argument("--architecture", default="x86_64")
     p.add_argument("--ram-mb", type=int, default=0)
     p.add_argument("--tailscale-ip", required=True)
@@ -48,8 +49,8 @@ def main():
     if args.ram_mb < 0 or args.ram_mb > 1048576:
         p.error("Invalid RAM size")
     token = provision(SQLiteStore(path), args.node_id, args.hostname,
-                      args.architecture, args.ram_mb, args.tailscale_ip)
-    print("Paste this node-specific credential into the laptop installer locally. Do not paste it into chat.")
+                      args.architecture, args.ram_mb, args.tailscale_ip, args.os)
+    print("Paste this node-specific credential into the worker installer locally. Do not paste it into chat.")
     print(token)
 
 
