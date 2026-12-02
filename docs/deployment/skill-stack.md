@@ -65,3 +65,5 @@ capability_catalog.json in the same change. Do not bulk install the
 Awesome Claude Skills catalog or automatically update executable packages.
 
 See [frontend design stack](design-stack.md) for three additional pinned design entries and verified local catalog search.
+
+See [skill backup and migration](skill-backup.md) for the private native skill snapshot and tested restoration.
