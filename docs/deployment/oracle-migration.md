@@ -12,16 +12,14 @@ retains the same issuer, Neon database, TOTP/password identity, signing keys,
 resource audience and client state as the former GCP service. No public
 introspection route exists.
 
-This is an ingress and OAuth cutover, not a completed data/agent cutover. Both
-control-plane databases remain intact and independently healthy: Pi has 493
-task rows (2 `approval_required` after two stale staging probes were canceled
-through the owner admin API), Oracle has 488 task rows (the old staging probes
-are canceled and the public `uptime` task is recorded on Oracle). Both SQLite
-`quick_check` and audit-chain verification passed. The source DB must not be
-overwritten, copied over Oracle, or retired until the two remaining approvals
-and the divergent task/audit histories receive an owner-authorized
-reconciliation. Existing services and backups on both machines remain for
-rollback.
+This is an ingress/OAuth and staged agent cutover, not a completed state
+consolidation. Both control-plane databases remain intact and independently
+healthy, but their task/audit histories diverge. At the latest check both
+SQLite `quick_check` and audit-chain verification passed; the Pi still has two
+`approval_required` tasks after two stale probes were canceled through the
+owner admin API. Do not overwrite, copy over, or retire either database until
+the remaining approvals and divergent histories receive owner-authorized
+reconciliation. Existing services and backups remain for rollback.
 
 On Pi, `personal-ai-api`, `personal-ai-mcp`, and `personal-ai-node` remain
 active; the Pi Hermes gateway is stopped and disabled from autostart. Its

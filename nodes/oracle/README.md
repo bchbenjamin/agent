@@ -41,12 +41,11 @@ connects outbound to this control plane. Do not register another identity.
   online Pi, and completed a public-relay `uptime` task on that node. The task
   result was retrieved through MCP.
 - Oracle and Pi SQLite `quick_check` and audit-chain verification passed.
-  Database contents diverged after the staging snapshot: Oracle has 488 task
-  rows; Pi has 493. The Pi copy contains two approval-required tasks after two
-  stale probes were canceled through the owner-only API. Oracle includes
-  canceled staging probes and the live public uptime task. Do not
-  overwrite/merge either copy until task disposition and audited state
-  reconciliation are complete.
+  Their task/audit histories diverged after the staging snapshot. Pi retains
+  two approval-required tasks after two stale probes were canceled through
+  the owner-only API. Oracle includes canceled staging probes and public
+  production tasks. Do not overwrite/merge either copy until task disposition
+  and audited state reconciliation are complete.
 - Oracle has about 945 MiB usable RAM, 1.5 GiB swap, and under 600 MiB
   available in the latest measurement. Avoid running full test/build workloads
   on the VM; use the Pi/CI and monitor swap.
