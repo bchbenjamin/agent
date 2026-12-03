@@ -46,8 +46,8 @@ class TaskRouter:
 
         if not self.registry.is_online(task.target_node):
             return {
-                "status": "queued",
-                "message": f"Target node '{task.target_node}' is offline. Task queued for reconnect.",
+                "status": "error",
+                "message": f"Target node '{task.target_node}' is offline. Discover an online worker; never execute on Oracle.",
             }
 
         return {

@@ -13,7 +13,7 @@ from control_plane.authorization.scopes import (
     is_trusted_execution_client,
 )
 from control_plane.storage import get_store
-from control_plane.execution_placement import is_control_plane_node, is_control_plane_node_id, PLACEMENT_ERROR
+from control_plane.execution_placement import is_control_plane_node, is_control_plane_node_id, PLACEMENT_ERROR, online_execution_nodes, NO_WORKERS
 
 from ..auth.middleware import get_current_client, require_scope
 
@@ -62,6 +62,9 @@ def submit_task(
         raise HTTPException(403, PLACEMENT_ERROR)
     if not node:
         raise HTTPException(404, f"Target node '{body.target_node}' is not registered")
+    if node.get("status") != "online":
+        eligible = online_execution_nodes(get_store().list_nodes())
+        raise HTTPException(409, NO_WORKERS if not eligible else f"Execution node '{body.target_node}' is offline. Discover an online worker before submitting a task.")
     task_id = "task_" + secrets.token_hex(12)
     trusted_execution = is_trusted_execution_client(client)
     if trusted_execution:

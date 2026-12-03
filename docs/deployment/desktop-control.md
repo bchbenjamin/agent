@@ -83,3 +83,7 @@ Mandatory browser cleanup: record ownership of created tabs, close unused
 tabs, verify closure and preserve user/other-agent windows. Do not blindly
 close the existing logged-in browser. Use the interactive native desktop
 only when requested and authorized.
+
+## Execution-only worker update
+
+The Pi helper derives its Wayland session from the owner runtime directory, not the local Hermes profile. An ambiguous session fails closed. Use `desktop_action(node_id, "screenshot", {"region_x":200,"region_y":100,"region_width":640,"region_height":400})` for a detailed crop. Map a returned image point to capture coordinates with `x = region_x + round(image_x * region_width / image_width)` and the analogous y formula; clamp to the final pixel in the crop. Use the exact focused window title and fresh screenshot for actions. The shared seat remains serialized. No local Oracle desktop execution, public VNC listener, or unbounded input replay is introduced.

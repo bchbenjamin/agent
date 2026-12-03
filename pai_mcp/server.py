@@ -17,7 +17,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from pai_mcp.instructions import BRAIN_INSTRUCTIONS
-from control_plane.execution_placement import is_control_plane_node_id, PLACEMENT_ERROR, PLACEMENT_POLICY
+from control_plane.execution_placement import is_control_plane_node_id, PLACEMENT_ERROR, PLACEMENT_POLICY, NO_WORKERS
 from pai_mcp.integrations import available_integrations, call_readonly
 from pai_mcp.integrations import call_box_probe
 from pai_mcp.hermes_sessions import list_native_conversations as _list_native_conversations
@@ -109,6 +109,14 @@ def _api(
         )
         if not response.is_success:
             # Do not reflect arbitrary upstream body, credentials, or URLs.
+            if response.status_code == 409 and path == "/v1/tasks":
+                try:
+                    detail = response.json().get("detail")
+                except ValueError:
+                    detail = None
+                if detail == NO_WORKERS:
+                    raise RuntimeError(NO_WORKERS)
+                raise RuntimeError("Target execution node is unavailable. Discover online workers before retrying.")
             raise RuntimeError(f"Personal AI API returned HTTP {response.status_code}")
         if not response.content:
             return {"status": "ok"}
@@ -117,7 +125,7 @@ def _api(
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def list_nodes() -> dict[str, Any]:
-    """List registered managed nodes and their live/offline status."""
+    """List registered managed nodes, live/offline status, and available execution workers. If no execution nodes are online, report that; never execute locally on Oracle."""
     return _api("GET", "/v1/nodes")
 
 
@@ -233,7 +241,7 @@ def browser_action(
 def desktop_action(node_id: str, action: Literal["windows","apps","focus","state","click","type","key","scroll","drag","screenshot","doctor"], arguments: dict[str, Any]) -> dict[str, Any]:
     """Operate a registered node's existing graphical desktop (including logged-in Chrome).
     Discover windows, focus the exact app, inspect state or screenshot, then act and verify.
-    Coordinates use original full-capture pixels; desktop_result returns image dimensions.
+    Coordinates use original full-capture pixels. Screenshot accepts an optional region_x, region_y, region_width, region_height crop for pixel-level inspection. desktop_result returns crop origin and dimensions.
     Shared Wayland seat: do not interfere with the user or another agent. Close only owned tabs.
     Uses existing terminal:execute authorization and approval checks. Poll desktop_result.
     """
@@ -281,7 +289,7 @@ def file_action(node_id: str, action: Literal["list","read","write","edit","mkdi
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def desktop_result(task_id: str) -> list[TextContent | ImageContent]:
     """Read an owned desktop task, including a real MCP image for screenshots.
-    Poll until complete. Convert image pixel x/y to capture pixels using the returned dimensions.
+    Poll until complete. For a crop, add region_x/y to the image coordinate scaled by region_width/height divided by image_width/height. For a full image use capture_width/height.
     Do not repeat input actions while a task is pending.
     """
     task=get_task(task_id)
