@@ -58,3 +58,34 @@ Test the kernel restriction without Internet traffic using `sudo /usr/local/sbin
 - Remove the relay by stopping/disabling `device-access-proxy.service`, removing its unit and `/etc/device-access/nginx.conf`; do not stop Tailscale.
 - To recover after an accidental egress restriction, use Tailscale SSH or IAP SSH, run `sudo systemctl disable --now device-access-egress-guard.timer`, then `sudo nft delete table inet device_access_guard`. Inspect the counter and pricing before re-enabling.
 - No AI Gateway unit is part of this relay. Stopping either service does not stop the other.
+
+## Inactive Oracle upstream candidate
+
+`nginx.oracle-candidate.conf` is a **loopback-only test candidate**, not an
+active configuration. It preserves the externally registered `/pi/api/` and
+`/pi/mcp/mcp` paths, Authorization, Origin, session/protocol headers, TLS
+verification and streaming behavior, but proxies to Oracle's private
+Tailscale Serve address. Its listener is only `127.0.0.1:18081`; it cannot
+serve Cloudflare or tailnet clients. The active `/etc/device-access/nginx.conf`
+continues to proxy to the Pi.
+
+After the GCP Tailscale SSH owner check has been satisfied, copy this candidate
+to GCP and run `nginx -t -c /path/to/nginx.oracle-candidate.conf`. Test it from
+GCP over loopback using the existing dedicated Hermes MCP credential: missing
+and invalid bearer rejection, OAuth initialization, tools/list, `list_nodes`,
+a harmless task and OAuth challenge/resource metadata. Confirm that Tailscale
+TLS validation succeeds and that all pending approval-required tasks in both
+production and staging databases have an explicit owner disposition before
+any public cutover. Do not approve tasks through an external client. Do not
+alter Cloudflare, the OAuth issuer, or the ChatGPT connector for this test.
+The Oracle candidate has not yet been tested on GCP or activated.
+
+For production cutover, first save `/etc/device-access/nginx.conf` to a new
+root-only timestamped backup under `/var/backups/device-access/`. Review the
+candidate diff, install it atomically, run `nginx -t`, then restart only
+`device-access-proxy.service`. Re-test the existing public MCP URL and OAuth
+flow. Roll back immediately on any critical failure by restoring that exact
+backup, validating with `nginx -t`, and restarting `device-access-proxy`.
+Keep the Pi route, Pi services and reverse/Serve fallback intact until public
+ChatGPT tool calls pass. Do not enable Tailscale Funnel or change the OAuth
+issuer/resource URI.

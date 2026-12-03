@@ -85,6 +85,49 @@ session or user UID 1000.
 5. Take final quiescent backups and test rollback before retiring source
    services. The original Pi remains intact for rollback.
 
+### Oracle staging Pi node — 2026-12-03
+
+The Pi now has an optional `personal-ai-node-oracle-staging.service` alongside
+the existing production `personal-ai-node.service`. Both use the existing
+`pi5` node identity and token, but poll separate control-plane databases and
+use separate durable result-spool directories. The production unit and its
+environment were not changed. The staging unit starts after Tailscale and
+network-online, runs as the existing unprivileged `pai-agent` account, and
+retries with a bounded systemd start limit. Install it with
+`sudo bash deployment/install/install-pi-oracle-staging-node.sh` only while
+the Oracle staging API is tailnet-reachable. It is a temporary dual-control-
+plane staging arrangement; remove/disable it when the original production
+node is switched to Oracle so only one Oracle poller remains.
+
+Verified after enabling the unit: Oracle MCP initialization and `tools/list`
+returned HTTP 200, all 24 staging tools were listed, `list_nodes` showed the
+Pi online, and an MCP-submitted read-only `hostname` task completed on the Pi
+with exit code 0 and result `raspberrypi`. Task submission and result retrieval
+both used the actual Oracle Streamable HTTP MCP endpoint. A subsequent Hermes
+API request to Oracle returned an authenticated model discovery response and
+one minimal inference completion (`OK`, 28.48 seconds) while model and
+capability endpoints were queried concurrently. The Pi's existing production
+node service remains active; this does not constitute a public relay or
+Telegram cutover.
+
+The owner-managed trusted execution policy is installed on Oracle at
+`/etc/personal-ai/trusted-execution-clients.json` as root-owned mode `0640`.
+The policy parser accepts its exact configured ChatGPT OAuth identity and
+issuer; it grants no administrative or task-approval scope. The separate
+Hermes static bearer identity does not match the OAuth trust entry. Existing
+approval-required tasks remain pending and will not execute merely because
+the policy was installed later. In particular, browser/desktop wrapper calls
+from the Hermes static identity still require owner approval; do not test
+those by submitting extra tasks or impersonating the OAuth client.
+
+The Oracle Beeper CLI (`@beeper/cli` 0.6.5) and official Beeper Server 4.3.366
+runtime are installed on `oci-beeper`. The server has not been started or
+authenticated: the VM has only an unreachable placeholder Desktop target.
+The Pi's current Beeper account/service remains intact. Completing a new
+server login requires the owner to authorize the existing Beeper account and
+finish its email/device verification. Do not start a competing account
+consumer before that authorization and a read-only account/message check.
+
 No final snapshot, public MCP switch, or Telegram ownership transfer has
 completed. Oracle Tailscale enrollment and staging Hermes install are done.
 
@@ -111,8 +154,10 @@ completed. Oracle Tailscale enrollment and staging Hermes install are done.
   migration.
 - Oracle Personal AI API and MCP services are enabled and active on loopback
   ports 8000 and 8765. SQLite `quick_check` passed. This build exposes 24 MCP
-  tools. API, MCP and node credentials remain isolated; no Oracle node agent
-  is enabled.
+  tools. API and MCP credentials remain isolated. There is intentionally no
+  Oracle-local node agent: the Pi remains the execution host. On the Pi, the
+  additive staging poller targets Oracle while the original production poller
+  remains untouched during staging.
 - The Hermes gateway user service is enabled with lingering for `opc`. It runs
   upstream Hermes v0.23.3 at commit
   `caafe5389ae585ef77387a962aee05b1bcf17029` in a native x86-64 Python
@@ -153,8 +198,8 @@ completed. Oracle Tailscale enrollment and staging Hermes install are done.
   the API/MCP services; no credential values were logged or documented.
 - The Oracle MCP service restarted once for the change and is active/enabled;
   its current restart count is zero. The API and MCP Linux accounts cannot
-  read one another's environment files. Oracle has no `pai-agent` account or
-  node-agent service yet, so node-account isolation is not claimed there.
+  read one another's environment files. Oracle does not need a `pai-agent`
+  account while execution remains delegated to the existing Pi node.
   Current sample: API 21 MiB, MCP 40 MiB, Hermes gateway 270 MiB resident;
   Oracle shows about 190 MiB available RAM and 360 MiB swap in use. These are
   point-in-time values, not capacity guarantees.
@@ -162,10 +207,57 @@ completed. Oracle Tailscale enrollment and staging Hermes install are done.
   deprecation warnings. `git diff --check` passed. The focused transport tests
   were included. The deployed MCP module was updated from the tested commit;
   its application-level DNS-rebinding protection remains enabled.
-- Public MCP still routes through the existing GCP relay to the Pi. Final
-  database migration is blocked on owner reconciliation of 3 approval-
-  required tasks. Public relay migration is separately blocked on the pending
-  GCP Tailscale SSH owner check; neither authorization boundary was bypassed.
+- Public MCP still routes through the existing GCP relay to the Pi. The Pi
+  production database has 3 pending approval-required tasks; the Oracle
+  staging copy has those same 3 plus 7 approval-required staging probes. None
+  were approved or executed. Final production migration is blocked on the
+  owner's disposition of those tasks. Public relay migration is separately
+  blocked on the pending GCP Tailscale SSH owner check; neither authorization
+  boundary was bypassed.
+
+### State and integrations re-verified — 2026-12-03
+
+- A final source-to-staging comparison found all 37 Pi Hermes sessions and
+  all 552 associated messages present with matching content hashes on Oracle.
+  Oracle has 3 additional disposable staging API sessions (9 messages).
+  The 22 shared-context documents match. Both Hermes and Personal AI SQLite
+  databases pass integrity checks; both Personal AI audit chains validate.
+- Environment files on Pi and Oracle have matching required key names and
+  selected integration credentials were compared in memory without printing
+  or recording their values. Required service account environment files
+  remain separately permissioned. The Pi-specific ARM64 Hermes tools were
+  not copied to x86-64. The 305 portable Hermes skill payload files were
+  copied and manifest-verified; 4 runtime lock artifacts were intentionally
+  excluded.
+- Oracle Hermes configuration no longer includes stale Pi-local Beeper,
+  computer-use-linux, or Playwright MCP commands. A protected pre-change
+  config backup is at
+  `/var/backups/oracle-migration/config-before-remote-routes-20261203.yaml`.
+  Pi browser and desktop capabilities remain routed through Personal AI, but
+  actual browser/desktop operation is still blocked on independent owner
+  approval; discovery is not counted as execution.
+- The installed Pi staging node unit was restarted independently. It
+  reconnected to Oracle and completed a second actual `hostname` task with
+  result `raspberrypi`; production `personal-ai-node.service` remained active
+  and enabled. Read-only `/home/bchbenjamin` metadata and production node
+  service status also completed through Oracle MCP. This dual-poller setup is
+  staging only; consolidate to one Oracle target during cutover.
+- A real Oracle Hermes inference/tool cycle submitted a Pi hostname task,
+  retrieved its completed result, and returned `raspberrypi` after model
+  continuation. It took 82.2 seconds. Oracle remained under memory pressure:
+  about 945 MiB usable RAM, 257 MiB available, roughly 402 MiB swap used,
+  Hermes around 276 MiB RSS (344 MiB cgroup current, 430 MiB peak). No OOM
+  events were found; brief low-rate swap activity was observed. Avoid
+  additional concurrent inference until more RAM is available.
+- On `oci-beeper`, the official Beeper CLI 0.6.5 and Server 4.3.366 runtime
+  are installed, and `opc` lingering is enabled. Beeper is not authenticated
+  or running there; its only target is an unreachable Desktop placeholder.
+  Owner account/device verification is required before enabling a service.
+  The existing Pi Beeper session remains untouched.
+- The existing GCP OAuth introspection endpoint is reachable privately from
+  Oracle, but no live ChatGPT OAuth access token was locally available for a
+  full Oracle introspection test. The GCP relay candidate remains inactive;
+  public MCP and ChatGPT continue using the Pi production route.
 
 ## Phase 0 — capture and rehearse
 
