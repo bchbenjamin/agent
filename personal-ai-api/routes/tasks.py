@@ -14,6 +14,7 @@ from control_plane.authorization.scopes import (
     is_trusted_execution_client,
 )
 from control_plane.storage import get_store
+from control_plane.owner_maintenance import OPERATION, APPROVED_STATUS, validate_request, owner_message
 from control_plane.execution_placement import is_control_plane_node, is_control_plane_node_id, PLACEMENT_ERROR, online_execution_nodes, NO_WORKERS
 
 from ..auth.middleware import get_current_client, require_scope
@@ -40,6 +41,7 @@ def _required_scope(operation: str, requested: str | None) -> str:
         "shell": "terminal:execute",
         "service_status": "nodes:read",
         "service_restart": "services:manage",
+        OPERATION: "deploy:execute",
     }
     required = mapping.get(operation)
     if not required:
@@ -51,6 +53,8 @@ def _required_scope(operation: str, requested: str | None) -> str:
 
 def _approval_metadata(task: dict) -> dict:
     """Present an owner action without asserting that a notification was delivered."""
+    if task.get("status") == APPROVED_STATUS and task.get("operation") == OPERATION:
+        return {**task, "owner_action_required": True, "approval_message": owner_message(task)}
     if task.get("status") != "approval_required":
         return task
     task = dict(task)
@@ -71,46 +75,55 @@ def submit_task(
     required = _required_scope(body.operation, body.required_scope)
     if not ScopeValidator.has_scope(client["scopes"], required):
         raise HTTPException(403, f"Operation requires {required}")
-    if is_control_plane_node_id(body.target_node):
-        raise HTTPException(403, PLACEMENT_ERROR)
-    node = get_store().get_node(body.target_node)
-    if is_control_plane_node(node):
-        raise HTTPException(403, PLACEMENT_ERROR)
-    if not node:
-        raise HTTPException(404, f"Target node '{body.target_node}' is not registered")
-    if node.get("status") != "online":
-        eligible = online_execution_nodes(get_store().list_nodes())
-        raise HTTPException(409, NO_WORKERS if not eligible else f"Execution node '{body.target_node}' is offline. Discover an online worker before submitting a task.")
-    task_id = "task_" + secrets.token_hex(12)
-    trusted_execution = is_trusted_execution_client(client)
-    if trusted_execution:
-        needs_approval = ScopeValidator.trusted_execution_requires_approval(
-            body.operation, body.payload
-        )
-    else:
-        needs_approval = ScopeValidator.requires_explicit_approval(
-            body.operation
-        ) or ScopeValidator.requires_payload_approval(body.operation, body.payload)
-        if client["client_type"] == "external-brain" and body.operation in {"exec", "shell"}:
-            # Preserve the existing external-client policy: only fixed, read-only
-            # probes avoid owner approval unless this exact OAuth identity is
-            # explicitly trusted in the root-managed owner policy.
-            argv = body.payload.get("argv")
-            readonly_probes = (
-                ["hostname"], ["uptime"], ["uname", "-m"], ["free", "-m"],
-                ["df", "-h"], ["lsblk", "-o", "NAME,SIZE,TYPE,MOUNTPOINTS"],
-            )
-            if (
-                body.operation == "shell"
-                or argv not in readonly_probes
-                or set(body.payload) - {"argv", "timeout"}
-            ):
-                needs_approval = True
-    if "windows" in node.get("capabilities", []):
-        if body.operation not in {"exec", "shell"}:
-            raise HTTPException(400, "Unsupported Windows operation")
+    if body.operation == OPERATION:
+        try:
+            validate_request(body.target_node, body.payload)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        task_id = "task_" + secrets.token_hex(12)
         needs_approval = True
         trusted_execution = False
+    else:
+        if is_control_plane_node_id(body.target_node):
+            raise HTTPException(403, PLACEMENT_ERROR)
+        node = get_store().get_node(body.target_node)
+        if is_control_plane_node(node):
+            raise HTTPException(403, PLACEMENT_ERROR)
+        if not node:
+            raise HTTPException(404, f"Target node '{body.target_node}' is not registered")
+        if node.get("status") != "online":
+            eligible = online_execution_nodes(get_store().list_nodes())
+            raise HTTPException(409, NO_WORKERS if not eligible else f"Execution node '{body.target_node}' is offline. Discover an online worker before submitting a task.")
+        task_id = "task_" + secrets.token_hex(12)
+        trusted_execution = is_trusted_execution_client(client)
+        if trusted_execution:
+            needs_approval = ScopeValidator.trusted_execution_requires_approval(
+                body.operation, body.payload
+            )
+        else:
+            needs_approval = ScopeValidator.requires_explicit_approval(
+                body.operation
+            ) or ScopeValidator.requires_payload_approval(body.operation, body.payload)
+            if client["client_type"] == "external-brain" and body.operation in {"exec", "shell"}:
+                # Preserve the existing external-client policy: only fixed, read-only
+                # probes avoid owner approval unless this exact OAuth identity is
+                # explicitly trusted in the root-managed owner policy.
+                argv = body.payload.get("argv")
+                readonly_probes = (
+                    ["hostname"], ["uptime"], ["uname", "-m"], ["free", "-m"],
+                    ["df", "-h"], ["lsblk", "-o", "NAME,SIZE,TYPE,MOUNTPOINTS"],
+                )
+                if (
+                    body.operation == "shell"
+                    or argv not in readonly_probes
+                    or set(body.payload) - {"argv", "timeout"}
+                ):
+                    needs_approval = True
+        if "windows" in node.get("capabilities", []):
+            if body.operation not in {"exec", "shell"}:
+                raise HTTPException(400, "Unsupported Windows operation")
+            needs_approval = True
+            trusted_execution = False
     get_store().create_task(
         {
             "task_id": task_id,
@@ -191,10 +204,10 @@ def approve_task(
         "tasks:approve",
         task_id,
         "approved",
-        "queued",
+        APPROVED_STATUS if task["operation"] == OPERATION else "queued",
         request.client.host if request.client else None,
     )
-    return get_store().get_task(task_id)
+    return _approval_metadata(get_store().get_task(task_id))
 
 
 @router.post("/tasks/{task_id}/cancel")
@@ -209,7 +222,7 @@ def cancel_task(
     task = get_store().get_task(task_id)
     if not task:
         raise HTTPException(404, "Task not found")
-    if task["status"] not in {"approval_required", "queued"}:
+    if task["status"] not in {"approval_required", "queued", APPROVED_STATUS}:
         raise HTTPException(409, "Task has been claimed or is already terminal")
     if not get_store().cancel_task(task_id):
         raise HTTPException(409, "Task was claimed or changed before cancellation")
