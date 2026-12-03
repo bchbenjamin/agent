@@ -50,3 +50,15 @@ export function supportedChatGptCimdClient(client) {
   if (!Array.isArray(redirects) || redirects.length === 0 || !redirects.every((uri) => exactRedirectAllowed(uri))) return false;
   return ['none', 'private_key_jwt'].includes(client.tokenEndpointAuthMethod);
 }
+
+// Form data is untrusted. Only explicit checkbox values inside the verified
+// OAuth request may be granted; no hidden grant-all default.
+export function selectedConsentScopes(requested, body) {
+  if (!Array.isArray(requested) || body?.consent_version !== '1') throw new Error('Invalid consent selection');
+  const requestedSet=new Set(requested);
+  for (const [key,value] of Object.entries(body)) {
+    if (key.startsWith('allow:') && (!requestedSet.has(key.slice(6)) || value !== 'yes')) throw new Error('Unexpected permission selection');
+  }
+  const allowed=requested.filter(scope=>scope==='openid' || body['allow:'+scope]==='yes');
+  return {allowed,denied:requested.filter(scope=>!allowed.includes(scope))};
+}

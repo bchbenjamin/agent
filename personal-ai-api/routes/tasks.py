@@ -1,6 +1,7 @@
 """Task submission, approval, and status endpoints."""
 
 import json
+import os
 import secrets
 from typing import Any
 
@@ -46,6 +47,21 @@ def _required_scope(operation: str, requested: str | None) -> str:
     if requested and requested != required:
         raise HTTPException(400, "required_scope does not match operation policy")
     return required
+
+
+def _approval_metadata(task: dict) -> dict:
+    """Present an owner action without asserting that a notification was delivered."""
+    if task.get("status") != "approval_required":
+        return task
+    task = dict(task)
+    origin = os.environ.get("PAI_OWNER_APPROVAL_URL", "").rstrip("/")
+    task["owner_action_required"] = True
+    if origin:
+        task["owner_approval_url"] = f"{origin}?task={task['task_id']}&intent=approve"
+        task["approval_message"] = "Owner approval required. Open the owner portal to review this task; Telegram delivery is independent."
+    else:
+        task["approval_message"] = "Owner approval required. The approval portal is not configured; contact the owner administrator."
+    return task
 
 
 @router.post("/tasks", status_code=202)
@@ -127,7 +143,7 @@ def submit_task(
     response = get_store().get_task(task_id)
     if response:
         response.pop("trusted_execution", None)
-    return response
+    return _approval_metadata(response) if response else response
 
 
 @router.get("/tasks/pending-approval")
@@ -150,7 +166,7 @@ def get_task(task_id: str, client: dict = Depends(get_current_client)):
     ):
         raise HTTPException(403, "Task belongs to another client")
     task.pop("trusted_execution", None)
-    return task
+    return _approval_metadata(task)
 
 
 @router.post("/tasks/{task_id}/approve")
