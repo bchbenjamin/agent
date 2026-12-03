@@ -7,10 +7,10 @@ INSTALLER = ROOT / "deployment/gcp/device_access/install-gcp.sh"
 BEEPER = ROOT / "deployment/systemd/beeper.service"
 
 
-def test_pi_routes_use_verified_private_serve_tls():
+def test_oracle_routes_use_verified_private_serve_tls():
     config = NGINX.read_text()
-    assert config.count("proxy_pass https://100.73.46.31:443/;") == 2
-    assert config.count("proxy_ssl_name raspberrypi.tail7fd6e5.ts.net;") == 2
+    assert config.count("proxy_pass https://100.124.153.66:443/;") == 2
+    assert config.count("proxy_ssl_name hermes-agent.tail7fd6e5.ts.net;") == 2
     assert config.count("proxy_ssl_verify on;") == 2
     assert config.count("proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;") == 2
     assert "proxy_pass http://127.0.0.1:18081/;" not in config
@@ -38,8 +38,8 @@ def test_device_relay_preserves_security_and_session_headers():
 
 def test_gcp_installer_validates_serve_endpoint_and_preserves_oauth_include():
     installer = INSTALLER.read_text()
-    assert 'PI_SERVE_IP="${PI_SERVE_IP:-100.73.46.31}"' in installer
-    assert 'PI_SERVE_DNS_NAME="${PI_SERVE_DNS_NAME:-raspberrypi.tail7fd6e5.ts.net}"' in installer
+    assert 'HERMES_SERVE_IP="${HERMES_SERVE_IP:-100.124.153.66}"' in installer
+    assert 'HERMES_SERVE_DNS_NAME="${HERMES_SERVE_DNS_NAME:-hermes-agent.tail7fd6e5.ts.net}"' in installer
     assert 'ip_network("100.64.0.0/10")' in installer
     assert r'\.ts\.net' in installer
     assert "nginx.conf.pre-install." in installer

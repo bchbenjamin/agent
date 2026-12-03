@@ -61,6 +61,7 @@ before(async () => {
     OIDC_COOKIE_KEY: randomBytes(48).toString('base64url'),
     OIDC_JWKS_FILE: jwksPath,
     OIDC_LOCAL_PORT: String(localPort),
+    OIDC_LOCAL_BIND: '127.0.0.1',
     OIDC_PRIVATE_PORT: String(privatePort),
     OIDC_TAILNET_BIND: '127.0.0.1',
     PAI_OAUTH_INTROSPECTION_ID: 'pai-resource-server-test',

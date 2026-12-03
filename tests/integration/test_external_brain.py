@@ -38,6 +38,7 @@ def test_external_brain_shared_memory_and_approval(tmp_path, monkeypatch):
         task = submit(["touch", "/tmp/test"])
         assert task["status"] == "approval_required"
         assert c.post(f"/v1/tasks/{task['task_id']}/approve", headers=headers).status_code == 403
+        assert c.post(f"/v1/tasks/{task['task_id']}/cancel", headers=headers).status_code == 403
         assert c.get(f"/v1/tasks/{task['task_id']}", headers=reader_headers).status_code == 403
         assert store.verify_audit_chain()
 

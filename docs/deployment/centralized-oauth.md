@@ -2,9 +2,27 @@
 
 ## Deployment status
 
-The central OAuth service is deployed and enabled on `ai-gateway-hermes` as `hermes-auth.service`, using Node.js 24.22.3, the existing `hermes-personal-ai` Neon database, and the existing `relay-gcp.bchbenjamin.in` tunnel. The OAuth migration was applied after backup copies of the three owner-auth tables were made. Public authorization-server, protected-resource, and OIDC discovery endpoints return HTTP 200. The public introspection route is blocked by Nginx (HTTP 404); introspection listens only on the VM's Tailscale address. Owner TOTP authentication reached the consent step in a live public flow.
+**Live topology, verified 2026-12-03:** Oracle `hermes-agent` now runs the
+production-routed `hermes-auth.service` with Node 24.22.3 and the existing
+`hermes-personal-ai` Neon database. The issuer and resource URLs below are
+unchanged. GCP remains the Cloudflare Tunnel/Nginx public edge and retains its
+auth service as a rollback copy; public auth paths are proxied over Tailscale
+to Oracle. Oracle introspection is bound to its tailnet address only, and the
+Pi API's introspection client now uses that private Oracle endpoint. No
+introspection endpoint is exposed publicly.
 
-The Pi still needs the reviewed privileged update in `deployment/install/install-pi-oauth-introspection.sh`. Until that one command is run, the API/MCP deployment does not validate new OAuth tokens and its 401 challenge may be absent. Legacy scoped bearer authentication and existing Pi services remain active.
+Public authorization-server, protected-resource and OIDC metadata each
+returned HTTP 200 after the route change. Public unauthenticated MCP returned
+HTTP 401 with the correct protected-resource metadata challenge. The existing
+ChatGPT OAuth connection then called the Oracle-backed API and successfully
+read its existing client scopes and live Pi node; it submitted and retrieved
+a real Pi `uptime` task. These live calls verify continued validity of the
+existing credential and Oracle introspection. They do not prove a fresh
+owner-password/TOTP login, a new browser callback, token refresh/revocation,
+or Android app handoff against Oracle. The automated OAuth suite does cover
+PKCE mismatch, exact redirects, code replay, resource audience, refresh
+rotation/replay, revocation and consent/CSRF. A new owner login and Android
+reconnection still require a separate interactive acceptance.
 
 ## Design
 
@@ -16,7 +34,7 @@ The Pi still needs the reviewed privileged update in `deployment/install/install
 - Token: `https://relay-gcp.bchbenjamin.in/pi/token`
 - Revocation: `https://relay-gcp.bchbenjamin.in/pi/token/revocation`
 - OAuth library: `oidc-provider` 9.15.1 (authorization code + PKCE S256, resource indicators, CIMD, short-lived opaque revocable access tokens, rotating refresh tokens, revocation, and durable PostgreSQL adapter).
-- Pi validates existing scoped Personal AI bearer credentials first. OAuth opaque access tokens are introspected only against GCP's private Tailscale listener at `http://100.86.220.83:18084/pi/token/introspection`; outage returns 503 and never grants access.
+- The Oracle Personal AI API validates existing scoped bearer clients and introspects opaque OAuth tokens only against Oracle's private Tailscale listener at `http://100.124.153.66:18084/pi/token/introspection`; outage returns 503 and never grants access. The former Pi API retains its separate production configuration until database reconciliation is complete.
 - External-client scopes are bounded by the existing control-plane policy. `tasks:approve` and `nodes:admin` are never issuable. The Pi approval service remains the only approval authority.
 - ChatGPT uses CIMD; there is no DCR endpoint. Google login and Morphic OIDC-client migration are not yet implemented.
 - Gateway inference authentication and provider configuration remain independent.
@@ -55,15 +73,15 @@ The issuer requires authorization code + PKCE S256, resource indicator, exact Ch
 
 ## Verification performed
 
-- OAuth service is active/enabled; systemd runs it as the dedicated `hermes-auth` account.
-- The service listens on GCP loopback port 18083 and Tailscale port 18084; no public VM port was added.
-- Public authorization-server, protected-resource, and OIDC discovery metadata returned HTTP 200 through Cloudflare.
-- Public POST to `/pi/token/introspection` returned HTTP 404.
-- Public MCP initialization without a bearer returned HTTP 401; it did not yet include `WWW-Authenticate` because Pi middleware is pending.
-- Live owner TOTP sign-in succeeded and reached the owner-consent page. Production authorization-code completion and exchange have not been verified.
-- OAuth automated tests on GCP: 6 passed, 0 failed, covering PKCE mismatch, code exchange, resource audience, refresh rotation/replay rejection, and access-token revocation. Pi Python introspection tests: 4 passed. Node dependency audit: 0 vulnerabilities.
-- Latest GCP service measurement: about 95 MiB RSS; host had about 408 MiB available RAM and 481 MiB swap used.
-- Legacy public MCP bearer behavior was not changed by the GCP deployment. Production OAuth introspection and the MCP challenge remain pending the Pi script.
+- Oracle `hermes-auth.service`, Personal AI API and MCP are active; Oracle API/MCP and auth remain on private loopback/Tailscale listeners behind Serve/Nginx.
+- The existing API-issued bearer path remains available. ChatGPT's existing OAuth token was accepted on the public endpoint and allowed the scoped node read and task execution; the public endpoint did not require a connector recreation.
+- A non-owner invalid token was rejected by private introspection (`active:false`). Public `/pi/token/introspection` is intentionally not routed and must remain inaccessible.
+- The OAuth Node suite passed 10/10. The updated full Python suite passed
+  156 tests, with 4 skipped. The cancellation route has regression coverage
+  for owner cancellation, external-client denial, and rejection after a node
+  claims a task.
+- Pi and Oracle Personal AI audit chains both returned valid. Their databases are not identical and must not be treated as synchronized.
+- No fresh owner password/TOTP flow, refresh after this cutover, or Android browser-to-app completion was performed in this maintenance window. Do not infer these from successful use of the already-authorized ChatGPT connector.
 
 ## Cloudflare
 
@@ -71,7 +89,7 @@ The existing `/pi/*` browser-integrity exception covers issuer endpoints. Both r
 
 ## Rollback
 
-On GCP, disable `hermes-auth.service`, restore the latest `/var/backups/device-access/nginx.conf.*`, remove the OAuth include, and restart only `device-access-proxy.service`. On the Pi, restore files from `/var/backups/personal-ai/oauth-introspection-*` and restart only `personal-ai-api.service` and `personal-ai-mcp.service`. Legacy scoped bearer clients remain independent. Keep OAuth PostgreSQL tables for audit/grant recovery unless cleanup is separately authorized.
+To roll public auth and device routes back, restore the matching root-only GCP pair `nginx.conf.pre-oracle.<timestamp>` and `hermes-auth.locations.conf.pre-oracle.<same timestamp>` from `/var/backups/device-access/`, validate with `sudo nginx -t -c /etc/device-access/nginx.conf`, and reload only `device-access-proxy.service`. This sends public API/MCP back to the Pi and OAuth back to GCP. Do not delete or modify Neon grants, signing keys, Oracle auth configuration, or Pi services during rollback. The Pi's OAuth introspection client uses Oracle now; restore its protected pre-cutover `/etc/personal-ai/api.env` only if the Pi-local API is intentionally brought back as a resource server, then restart only that API. Existing legacy scoped bearer clients remain independent.
 
 ## Owner session management (staged update)
 

@@ -171,3 +171,35 @@ def approve_task(
         request.client.host if request.client else None,
     )
     return get_store().get_task(task_id)
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel_task(
+    task_id: str,
+    request: Request,
+    client: dict = Depends(require_scope("tasks:approve")),
+):
+    """Owner-only cancellation for work that has not started executing."""
+    if client["client_type"] == "external-brain":
+        raise HTTPException(403, "External-brain clients cannot cancel owner tasks")
+    task = get_store().get_task(task_id)
+    if not task:
+        raise HTTPException(404, "Task not found")
+    if task["status"] not in {"approval_required", "queued"}:
+        raise HTTPException(409, "Task has been claimed or is already terminal")
+    if not get_store().cancel_task(task_id):
+        raise HTTPException(409, "Task was claimed or changed before cancellation")
+    AuditLogger().log(
+        client["client_id"],
+        client["user"],
+        task["target_node"],
+        "tasks:cancel",
+        task_id,
+        "cancelled",
+        "cancelled",
+        request.client.host if request.client else None,
+    )
+    cancelled = get_store().get_task(task_id)
+    if cancelled:
+        cancelled.pop("trusted_execution", None)
+    return cancelled

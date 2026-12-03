@@ -341,6 +341,22 @@ class SQLiteStore:
             )
             return cur.rowcount > 0
 
+    def cancel_task(self, task_id: str) -> bool:
+        """Cancel only work that has not been claimed by a node.
+
+        The conditional update shares SQLite's write lock with claim_next_task,
+        so either cancellation wins before execution or the node claim wins and
+        the caller must not assume the operation was stopped.
+        """
+        now = utcnow()
+        with self.connect() as db:
+            cur = db.execute(
+                "UPDATE tasks SET status='cancelled',error='Cancelled by authorized owner before execution',updated_at=?,completed_at=? "
+                "WHERE task_id=? AND status IN ('approval_required','queued')",
+                (now, now, task_id),
+            )
+            return cur.rowcount > 0
+
     def claim_next_task(self, node_id: str) -> dict[str, Any] | None:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")

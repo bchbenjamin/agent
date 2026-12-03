@@ -3,8 +3,8 @@ set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run this installer with sudo on the GCP VM." >&2; exit 2; }
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TAILSCALE_IP="$(tailscale ip -4 | head -n1)"
-PI_SERVE_IP="${PI_SERVE_IP:-100.73.46.31}"
-PI_SERVE_DNS_NAME="${PI_SERVE_DNS_NAME:-raspberrypi.tail7fd6e5.ts.net}"
+HERMES_SERVE_IP="${HERMES_SERVE_IP:-100.124.153.66}"
+HERMES_SERVE_DNS_NAME="${HERMES_SERVE_DNS_NAME:-hermes-agent.tail7fd6e5.ts.net}"
 [[ "$TAILSCALE_IP" == 100.* ]] || { echo "Tailscale IPv4 address is unavailable; refusing to bind the proxy." >&2; exit 3; }
 [[ -d /sys/class/net/ens4 ]] || { echo "Expected GCP NIC ens4 is absent; refusing egress accounting on the wrong interface." >&2; exit 3; }
 systemctl is-active --quiet tailscaled || { echo "Tailscale must be active before installing the private listener." >&2; exit 3; }
@@ -55,24 +55,24 @@ elif [[ ! -e /etc/device-access/ai-gateway-staging.conf ]]; then
   # staging snippet was not included in the transferred bundle.
   install -o root -g device-access -m 0640 /dev/null /etc/device-access/ai-gateway-staging.conf
 fi
-python3 - "$TAILSCALE_IP" "$PI_SERVE_IP" "$PI_SERVE_DNS_NAME" "$KEEP_HERMES_AUTH_ROUTES" /etc/device-access/nginx.conf <<'PY'
+python3 - "$TAILSCALE_IP" "$HERMES_SERVE_IP" "$HERMES_SERVE_DNS_NAME" "$KEEP_HERMES_AUTH_ROUTES" /etc/device-access/nginx.conf <<'PY'
 import ipaddress
 from pathlib import Path
 import re
 import sys
-ip, pi_ip, pi_dns, keep_auth_routes, path = sys.argv[1:]
-if ipaddress.ip_address(pi_ip) not in ipaddress.ip_network("100.64.0.0/10"):
-  raise SystemExit("PI_SERVE_IP must be a Tailscale IPv4 address in 100.64.0.0/10")
-if not re.fullmatch(r"[A-Za-z0-9.-]+\.ts\.net", pi_dns):
-  raise SystemExit("PI_SERVE_DNS_NAME must be a Tailscale HTTPS hostname ending in .ts.net")
+ip, hermes_ip, hermes_dns, keep_auth_routes, path = sys.argv[1:]
+if ipaddress.ip_address(hermes_ip) not in ipaddress.ip_network("100.64.0.0/10"):
+  raise SystemExit("HERMES_SERVE_IP must be a Tailscale IPv4 address in 100.64.0.0/10")
+if not re.fullmatch(r"[A-Za-z0-9.-]+\.ts\.net", hermes_dns):
+  raise SystemExit("HERMES_SERVE_DNS_NAME must be a Tailscale HTTPS hostname ending in .ts.net")
 p = Path(path)
 s = p.read_text()
 if s.count("listen 100.86.220.83:18080;") != 1:
   raise SystemExit("Expected exactly one device-access listener template")
-if s.count("100.73.46.31") != 2 or s.count("raspberrypi.tail7fd6e5.ts.net") != 2:
-  raise SystemExit("Expected exactly two Pi Serve upstreams")
+if s.count("100.124.153.66") != 2 or s.count("hermes-agent.tail7fd6e5.ts.net") != 2:
+  raise SystemExit("Expected exactly two Oracle Hermes Serve upstreams")
 s = s.replace("listen 100.86.220.83:18080;", f"listen {ip}:18080;")
-s = s.replace("100.73.46.31", pi_ip).replace("raspberrypi.tail7fd6e5.ts.net", pi_dns)
+s = s.replace("100.124.153.66", hermes_ip).replace("hermes-agent.tail7fd6e5.ts.net", hermes_dns)
 if keep_auth_routes == "1":
   anchor = "        location ^~ /pi/api/ {"
   if s.count(anchor) != 1:

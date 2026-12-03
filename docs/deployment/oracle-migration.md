@@ -1,5 +1,62 @@
 # Oracle migration and disaster recovery
 
+## Current live status — 2026-12-03 (supersedes earlier staging-only notes)
+
+The GCP public relay is now routed to Oracle Tailscale Serve and Oracle OAuth.
+The existing ChatGPT connector was not recreated. Public authorization-server,
+protected-resource and OIDC discovery returned HTTP 200; unauthenticated MCP
+returned HTTP 401 with the expected OAuth challenge. The existing authorized
+ChatGPT client read its scopes and the live Pi node, then submitted and
+retrieved a successful `uptime` task executed by Pi. The Oracle auth service
+retains the same issuer, Neon database, TOTP/password identity, signing keys,
+resource audience and client state as the former GCP service. No public
+introspection route exists.
+
+This is an ingress and OAuth cutover, not a completed data/agent cutover. Both
+control-plane databases remain intact and independently healthy: Pi has 491
+task rows (2 `approval_required` after two stale staging probes were canceled
+through the owner admin API), Oracle has 487 task rows (the old staging probes
+are canceled and the public `uptime` task is recorded on Oracle). Both SQLite
+`quick_check` and audit-chain verification passed. The source DB must not be
+overwritten, copied over Oracle, or retired until the two remaining approvals
+and the divergent task/audit histories receive an owner-authorized
+reconciliation. Existing services and backups on both machines remain for
+rollback.
+
+On Pi, `personal-ai-api`, `personal-ai-mcp`, and `personal-ai-node` remain
+active; the Pi Hermes gateway is stopped and disabled from autostart. Its
+unit and runtime remain for rollback. On Oracle, API, MCP, OAuth and the
+native Hermes gateway are active. Telegram pairing and home-channel state
+were compared before a stop-then-start transfer. Oracle logs show Telegram
+polling connected and no competing Pi gateway. A native Hermes run also
+completed a read-only Pi `uptime` task through Personal AI MCP. Do not start
+the Pi gateway while Oracle polling is enabled. The Oracle Telegram process
+has not yet been verified by an owner-initiated reply in this maintenance
+window.
+
+The official Beeper Server stable 4.3.366 and nightly 4.3.388 x86-64 Linux
+executables both return `execve` errno `ENOEXEC` on the matching Oracle Linux
+10.2 x86-64 host, despite resolved dynamic libraries and executable
+permissions. The Pi's working Beeper Desktop/MCP account remains intact; do
+not retire it. Oracle Beeper account authentication and read operations are
+blocked until the upstream executable is corrected or Beeper supplies a
+supported headless runtime.
+
+The `oci-beeper` instance principal can list regions, but its current policy
+does not authorize Compute instance listing or Limits value listing (OCI
+`NotAuthorizedOrNotFound`, HTTP 404). No Ampere capacity worker is enabled;
+the prior `task_9dac00304bbdbdaa0e34cccd` still awaits its independent owner
+approval. Do not execute or self-approve it. A worker must not be described as
+operational until a narrowly scoped OCI policy and Always Free quota check are
+in place.
+
+The GCP rollback pair is preserved at
+`/var/backups/device-access/nginx.conf.pre-oracle.20261203T084622Z` and
+`/var/backups/device-access/hermes-auth.locations.conf.pre-oracle.20261203T084622Z`.
+Restoring both files, validating with `nginx -t -c /etc/device-access/nginx.conf`,
+and reloading only `device-access-proxy.service` returns public traffic to
+the pre-cutover Pi/GCP origin without modifying OAuth grants or DNS.
+
 ## Scope and decision
 
 Oracle hosts the intended Layer 2 (Personal AI control plane, shared context,
@@ -69,7 +126,7 @@ session or user UID 1000.
   see the dated update below. Final production migration still requires owner
   reconciliation and a quiescent final snapshot.
 
-### Cutover still pending
+### Original migration checklist (historical; superseded by current status above)
 
 1. Complete the GCP Tailscale SSH owner check, then verify GCP-to-Oracle
    private connectivity and the OAuth introspection path.
@@ -163,8 +220,8 @@ completed. Oracle Tailscale enrollment and staging Hermes install are done.
   `caafe5389ae585ef77387a962aee05b1bcf17029` in a native x86-64 Python
   environment. Canonical runtime: `/home/opc/.hermes-pi`. Migrated SQLite
   files passed integrity checks and contain 37 sessions / 552 messages.
-  Telegram is disabled on Oracle so the Pi remains the sole bot poller. Hermes
-  API binds loopback port 8642; authenticated `/v1/models` and
+  Telegram polling is now enabled on Oracle following a controlled handoff;
+  the Pi gateway is stopped. Hermes API binds loopback port 8642; authenticated `/v1/models` and
   `/v1/capabilities` returned 200.
 - Hermes inference was verified through the configured Gateway using the
   `gemini-3.5-flash-lite` route: a direct Gateway request returned 200 in

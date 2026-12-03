@@ -110,6 +110,41 @@ def test_api_node_task_approval_and_context_lifecycle(tmp_path, monkeypatch):
                 ).status_code
                 == 403
             )
+
+            stale = client.post(
+                "/v1/tasks",
+                headers=admin,
+                json={
+                    "target_node": "pi5",
+                    "operation": "shell",
+                    "payload": {"command": "echo must-not-run"},
+                },
+            ).json()
+            assert stale["status"] == "approval_required"
+            cancelled = client.post(
+                f"/v1/tasks/{stale['task_id']}/cancel", headers=admin
+            )
+            assert cancelled.status_code == 200
+            assert cancelled.json()["status"] == "cancelled"
+            assert store.claim_next_task("pi5") is None
+
+            claimed = client.post(
+                "/v1/tasks",
+                headers=admin,
+                json={
+                    "target_node": "pi5",
+                    "operation": "exec",
+                    "payload": {"argv": ["hostname"]},
+                },
+            ).json()
+            assert claimed["status"] == "queued"
+            assert store.claim_next_task("pi5")["task_id"] == claimed["task_id"]
+            assert (
+                client.post(
+                    f"/v1/tasks/{claimed['task_id']}/cancel", headers=admin
+                ).status_code
+                == 409
+            )
             assert store.verify_audit_chain()
 
             limited = store.issue_token("read-only", "mcp", "owner", {"context:read"})

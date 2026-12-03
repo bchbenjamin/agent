@@ -313,7 +313,11 @@ app.use(router.routes());
 app.use(router.allowedMethods());
 app.use(mount('/pi', provider));
 
-const localServer = app.listen(Number(process.env.OIDC_LOCAL_PORT || 18083), '127.0.0.1');
+// Keep loopback as the safe default. A private Tailscale bind is used only on
+// the Oracle auth host so GCP can relay the existing public issuer over the
+// tailnet without opening an internet-facing listener.
+const localBind = process.env.OIDC_LOCAL_BIND || '127.0.0.1';
+const localServer = app.listen(Number(process.env.OIDC_LOCAL_PORT || 18083), localBind);
 const privateApp = new Koa();
 privateApp.proxy = true;
 privateApp.use(bodyParser({ enableTypes: ['form'], formLimit: '8kb' }));
@@ -325,7 +329,7 @@ privateApp.use(async (ctx, next) => {
 });
 privateApp.use(mount('/pi', provider));
 const tailnetServer = privateApp.listen(Number(process.env.OIDC_PRIVATE_PORT || 18084), process.env.OIDC_TAILNET_BIND || '100.86.220.83');
-console.log(JSON.stringify({event:'hermes_oauth_started',issuer,resource,local_port:18083,private_port:18084}));
+console.log(JSON.stringify({event:'hermes_oauth_started',issuer,resource,local_bind:localBind,local_port:18083,private_port:18084}));
 async function shutdown() {
   await Promise.all([new Promise((resolve) => localServer.close(resolve)), new Promise((resolve) => tailnetServer.close(resolve))]);
   await getPool(process.env.HERMES_AUTH_DATABASE_URL).end();
