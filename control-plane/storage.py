@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from control_plane.authorization.scopes import EXTERNAL_BRAIN_FORBIDDEN_SCOPES
+from control_plane.execution_placement import is_control_plane_node, is_control_plane_node_id
 
 ZERO_HASH = "0" * 64
 
@@ -85,7 +86,8 @@ class SQLiteStore:
               payload_json TEXT NOT NULL, required_scope TEXT NOT NULL, client_id TEXT NOT NULL,
               user_identity TEXT NOT NULL, status TEXT NOT NULL, requires_approval INTEGER NOT NULL,
               approved INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-              result_json TEXT, claimed_at TEXT, completed_at TEXT, error TEXT
+              result_json TEXT, claimed_at TEXT, completed_at TEXT, error TEXT,
+              trusted_execution INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_tasks_queue ON tasks(target_node, status, created_at);
             CREATE TABLE IF NOT EXISTS audit_events (
@@ -100,6 +102,19 @@ class SQLiteStore:
               source TEXT NOT NULL, updated_at TEXT NOT NULL
             );
             """)
+            task_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "trusted_execution" not in task_columns:
+                try:
+                    db.execute(
+                        "ALTER TABLE tasks ADD COLUMN trusted_execution INTEGER NOT NULL DEFAULT 0"
+                    )
+                except sqlite3.OperationalError as exc:
+                    # Another service process may complete this additive migration
+                    # at the same time. Accept only that exact benign race.
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         if self.path != ":memory:" and os.path.exists(self.path):
             os.chmod(self.path, 0o600)
 
@@ -275,8 +290,8 @@ class SQLiteStore:
         with self.connect() as db:
             db.execute(
                 """INSERT INTO tasks(task_id,target_node,operation,payload_json,required_scope,client_id,
-                   user_identity,status,requires_approval,approved,created_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   user_identity,status,requires_approval,approved,created_at,updated_at,trusted_execution)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     task["task_id"],
                     task["target_node"],
@@ -290,6 +305,7 @@ class SQLiteStore:
                     int(task.get("approved", False)),
                     now,
                     now,
+                    int(task.get("trusted_execution", False)),
                 ),
             )
 
@@ -315,19 +331,40 @@ class SQLiteStore:
         d["result"] = json.loads(d.pop("result_json")) if d.get("result_json") else None
         d["requires_approval"] = bool(d["requires_approval"])
         d["approved"] = bool(d["approved"])
+        d["trusted_execution"] = bool(d.get("trusted_execution", False))
         return d
 
     def approve_task(self, task_id: str) -> bool:
         with self.connect() as db:
             cur = db.execute(
-                "UPDATE tasks SET approved=1,status='queued',updated_at=? WHERE task_id=? AND status='approval_required'",
+                "UPDATE tasks SET approved=1,status=CASE WHEN operation='owner_maintenance' THEN 'owner_action_required' ELSE 'queued' END,updated_at=? WHERE task_id=? AND status='approval_required'",
                 (utcnow(), task_id),
+            )
+            return cur.rowcount > 0
+
+    def cancel_task(self, task_id: str) -> bool:
+        """Cancel only work that has not been claimed by a node.
+
+        The conditional update shares SQLite's write lock with claim_next_task,
+        so either cancellation wins before execution or the node claim wins and
+        the caller must not assume the operation was stopped.
+        """
+        now = utcnow()
+        with self.connect() as db:
+            cur = db.execute(
+                "UPDATE tasks SET status='cancelled',error='Cancelled by authorized owner before execution',updated_at=?,completed_at=? "
+                "WHERE task_id=? AND status IN ('approval_required','queued','owner_action_required')",
+                (now, now, task_id),
             )
             return cur.rowcount > 0
 
     def claim_next_task(self, node_id: str) -> dict[str, Any] | None:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            node = db.execute("SELECT node_id,hostname,tier,tailscale_ip FROM nodes WHERE node_id=?", (node_id,)).fetchone()
+            if is_control_plane_node_id(node_id) or (node and is_control_plane_node(dict(node))):
+                db.commit()
+                return None
             # Recover work abandoned by a crashed/rebooted node. The runner's
             # hard execution timeout is 120s; a 5-minute lease leaves margin.
             lease_cutoff = (
@@ -339,7 +376,7 @@ class SQLiteStore:
                 (utcnow(), node_id, lease_cutoff),
             )
             row = db.execute(
-                "SELECT * FROM tasks WHERE target_node=? AND status='queued' AND (requires_approval=0 OR approved=1) "
+                "SELECT * FROM tasks WHERE target_node=? AND status='queued' AND operation<>'owner_maintenance' AND (requires_approval=0 OR approved=1) "
                 "ORDER BY created_at LIMIT 1",
                 (node_id,),
             ).fetchone()

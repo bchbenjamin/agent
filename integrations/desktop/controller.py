@@ -1,0 +1,207 @@
+#!/opt/personal-ai/.venv/bin/python
+"""Bounded desktop access using the installed computer-use-linux MCP and grim.
+No root, service sandbox changes, public listener, or arbitrary upstream tool call.
+Screenshot metadata maps displayed pixels to the full Wayland capture.
+"""
+from __future__ import annotations
+import asyncio, base64, io, json, os, subprocess, sys, fcntl
+from pathlib import Path
+
+ACTIONS = {
+    "windows": ("list_windows", set()),
+    "apps": ("list_apps", set()),
+    "focus": ("activate_window", {"app_id","pid","window_title","wm_class"}),
+    "state": ("get_app_state", {"app_id","pid","app_name_or_bundle_identifier"}),
+    "click": ("click", {"x","y","app_id","pid","window_title","button","click_count","name","role"}),
+    "type": ("type_text", {"text","app_id","pid","window_title","name","role","element_identifier"}),
+    "key": ("press_key", {"key","app_id","pid","window_title"}),
+    "scroll": ("scroll", {"direction","pages","x","y","app_id","pid","window_title"}),
+    "drag": ("drag", {"start_x","start_y","end_x","end_y","app_id","pid","window_title"}),
+    "screenshot": (None,{"region_x","region_y","region_width","region_height"}),
+    "doctor": ("doctor",set()),
+}
+ENV_KEYS = ("DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","XDG_CURRENT_DESKTOP")
+
+def validated(action, args):
+    if action not in ACTIONS or not isinstance(args,dict):raise ValueError("Unsupported desktop action")
+    name,allowed=ACTIONS[action]
+    if set(args)-allowed:raise ValueError("Unsupported desktop arguments")
+    for k,v in args.items():
+        if k in ("x","y","start_x","start_y","end_x","end_y","region_x","region_y","region_width","region_height"):
+            if type(v) is not int or not 0<=v<=16384:raise ValueError("Coordinates must be capture pixels")
+        elif k in ("pid","pages","click_count"):
+            if type(v) is not int or not 1<=v<=1000000:raise ValueError("Invalid numeric argument")
+        elif not isinstance(v,str) or not v or len(v)>(4000 if k=="text" else 512) or "\x00" in v:
+            raise ValueError("Invalid text argument")
+    if action in ("focus","type","key") and "window_title" in args:
+        args={**args,"title":args["window_title"]}
+        del args["window_title"]
+    if action=="state":
+        args={**args,"include_screenshot":False,"interactive_only":True,"max_nodes":150}
+    if action in ("click","type","key","scroll","drag","focus"):
+        args={**args,"screenshot_after":False}
+    return name,args
+
+def environment():
+    runtime=Path(f"/run/user/{os.getuid()}")
+    # The execution node must not require the native Hermes framework or its profile.
+    if not runtime.is_dir() or runtime.stat().st_uid != os.getuid():
+        raise RuntimeError("No owner graphical runtime directory")
+    sockets=sorted(p for p in runtime.glob("wayland-*") if p.is_socket())
+    if len(sockets)!=1:
+        raise RuntimeError("Expected exactly one owner Wayland display; inspect session")
+    return {**{k:v for k,v in os.environ.items() if k in ("HOME","PATH","LANG","USER","LOGNAME")},
+            "DISPLAY":":0","WAYLAND_DISPLAY":sockets[0].name,"XDG_RUNTIME_DIR":str(runtime),
+            "DBUS_SESSION_BUS_ADDRESS":f"unix:path={runtime}/bus","XDG_CURRENT_DESKTOP":"labwc:wlroots"}
+
+def screenshot(env,region=None):
+    r=subprocess.run(["grim","-t","png","-"],env=env,capture_output=True,timeout=12,check=True)
+    # Pillow is installed in Raspberry Pi OS's system Python, not our API venv.
+    helper="""import sys,io,json,base64
+from PIL import Image
+im=Image.open(io.BytesIO(sys.stdin.buffer.read())).convert('RGB')
+w,h=im.size
+region=json.loads(sys.argv[1])
+x,y,rw,rh=region if region else (0,0,w,h)
+if not (0<=x<w and 0<=y<h and 0<rw<=w-x and 0<rh<=h-y):
+ raise SystemExit('Screenshot region outside capture')
+im=im.crop((x,y,x+rw,y+rh))
+for bound in (1000,800,640,480,360):
+ out=im.copy();out.thumbnail((bound,bound))
+ for quality in (65,45,30):
+  buf=io.BytesIO();out.save(buf,format='JPEG',quality=quality,optimize=True)
+  if buf.tell()<=17000:
+   print(json.dumps({'mime':'image/jpeg','base64':base64.b64encode(buf.getvalue()).decode(),'capture_width':w,'capture_height':h,'image_width':out.width,'image_height':out.height,'region_x':x,'region_y':y,'region_width':rw,'region_height':rh}));sys.exit(0)
+raise SystemExit('Could not fit screenshot within task result limit')
+"""
+    p=subprocess.run(["/usr/bin/python3","-c",helper,json.dumps(region)],input=r.stdout,capture_output=True,timeout=15,check=True)
+    return json.loads(p.stdout)
+
+def native_call(env, tool, args):
+    """Use the pinned, native wlroots protocol backend; never replay portal input."""
+    exe=Path.home()/".local/bin/wayland-mcp"
+    r=subprocess.run([str(exe),"--tools","desktop_info,click,type_text,key,scroll,drag","call",tool,json.dumps(args)],env=env,capture_output=True,text=True,timeout=15)
+    if r.returncode:
+        raise RuntimeError("Native Wayland action failed; inspect the desktop before retrying: "+r.stderr[:350])
+    return json.loads(r.stdout)
+
+def native_input(action, args, env):
+    layout=native_call(env,"desktop_info",{})
+    outputs=layout.get("outputs",[])
+    if len(outputs)!=1 or outputs[0].get("transform")!="Normal" or outputs[0].get("scale")!=1.0 or outputs[0].get("logical",{}).get("x")!=0 or outputs[0].get("logical",{}).get("y")!=0:
+        raise RuntimeError("Native input requires a single unrotated 1x output; inspect layout")
+    bounds=outputs[0]["logical"]
+    def point(x,y):
+        if not 0<=x<bounds["width"] or not 0<=y<bounds["height"]:
+            raise ValueError("Point outside desktop")
+        return {"x":x,"y":y,"space":"logical"}
+    if action=="click":
+        a=point(args["x"],args["y"])
+        if "button" in args:a["button"]=args["button"]
+        if "click_count" in args:
+            if not 1<=args["click_count"]<=3:raise ValueError("Click count 1–3")
+            a["count"]=args["click_count"]
+        return native_call(env,"click",a)
+    if action=="type":return native_call(env,"type_text",{"text":args["text"],"mode":"keys"})
+    if action=="key":return native_call(env,"key",{"keys":args["key"].split("+")})
+    if action=="drag":return native_call(env,"drag",{"from":point(args["start_x"],args["start_y"]),"to":point(args["end_x"],args["end_y"])})
+    direction=args["direction"]
+    pages=args.get("pages",1)
+    if direction not in ("up","down","left","right") or not 1<=pages<=10:raise ValueError("Invalid scroll direction or pages")
+    delta={"up":(0,-1),"down":(0,1),"left":(-1,0),"right":(1,0)}[direction]
+    a={"dx":delta[0]*pages*3,"dy":delta[1]*pages*3}
+    if "x" in args and "y" in args:a.update(point(args["x"],args["y"]))
+    return native_call(env,"scroll",a)
+
+async def invoke(action,args):
+    name,args=validated(action,args)
+    env=environment()
+    if action=="screenshot":
+        keys=("region_x","region_y","region_width","region_height")
+        if args and set(args)!=set(keys):raise ValueError("Specify all four region coordinates")
+        region=[args[k] for k in keys] if args else None
+        return {"ok":True,"action":action,"image":screenshot(env,region)}
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    async with stdio_client(StdioServerParameters(command="/usr/local/bin/computer-use-linux",args=["mcp"],env=env)) as (r,w):
+        async with ClientSession(r,w) as s:
+            await s.initialize()
+            schemas={t.name:t.inputSchema for t in (await s.list_tools()).tools}
+            if action in ("click","type","key","scroll","drag") and (Path.home()/".local/bin/wayland-mcp").is_file():
+                # Shared seat: require a unique, explicitly named window and verify focus
+                # before each native input. Do not retry if input may already have happened.
+                title=args.get("window_title") or args.get("title")
+                if not title:raise ValueError("Native input requires exact window_title from windows")
+                windows=await s.call_tool("list_windows",{})
+                if windows.isError:raise RuntimeError("Cannot verify focused window")
+                current=json.loads(next(x.text for x in windows.content if x.type=="text"))
+                matches=[w for w in current.get("windows",[]) if w.get("title")==title]
+                if len(matches)!=1 or not matches[0].get("focused"):
+                    raise RuntimeError("Target must be unique and already focused; use focus and fresh screenshot")
+                native_args={k:v for k,v in args.items() if k not in ("window_title","title","screenshot_after")}
+                if set(native_args)&{"app_id","pid","name","role","element_identifier"}:
+                    raise ValueError("Use exact window_title and pixel coordinates for native input")
+                result=native_input(action,native_args,env)
+                return {"ok":result.get("ok",True) is not False,"action":action,"backend":"wayland-mcp","result":result}
+            if name not in schemas or set(args)-set(schemas[name].get("properties",{})):
+                raise RuntimeError("Installed desktop backend does not support these arguments")
+            result=await s.call_tool(name,args)
+            content=[x.text for x in result.content if x.type=="text"]
+            # Preserve structured text where possible; no truncation masquerading as complete JSON.
+            text="\n".join(content)
+            return {"ok":not result.isError,"action":action,"text":text[:18000],"truncated":len(text)>18000}
+
+async def plan(args):
+    """A bounded batch with one exact window and no arbitrary scripts."""
+    if not isinstance(args,dict) or set(args)-{"window_title","steps","screenshot"}:
+        raise ValueError("Invalid plan")
+    title=args.get("window_title");steps=args.get("steps")
+    if not isinstance(title,str) or not title or len(title)>512 or not isinstance(steps,list) or not 1<=len(steps)<=6:
+        raise ValueError("Exact window title and 1–6 steps required")
+    if type(args.get("screenshot",True)) is not bool:raise ValueError("Invalid screenshot flag")
+    prepared=[]
+    for step in steps:
+        if not isinstance(step,dict) or set(step)!={"action","arguments"} or step["action"] not in {"focus","click","type","key","scroll","drag"} or not isinstance(step["arguments"],dict):
+            raise ValueError("Unsupported plan step")
+        action=step["action"];a=step["arguments"]
+        if set(a)&{"window_title","title","app_id","pid","name","role","element_identifier","wm_class"}:raise ValueError("Plan uses one exact window")
+        a={**a,"window_title":title}
+        validated(action,a)
+        required={"focus":set(),"click":{"x","y"},"type":{"text"},"key":{"key"},"scroll":{"direction"},"drag":{"start_x","start_y","end_x","end_y"}}[action]
+        if not required.issubset(a):raise ValueError("Missing step argument")
+        prepared.append((action,a))
+    results=[]
+    for i,(action,a) in enumerate(prepared):
+        try:
+            result=await invoke(action,a)
+            if not result.get("ok"):raise RuntimeError("Backend reported failure")
+            if action!="focus" and result.get("backend")=="wayland-mcp" and result.get("result",{}).get("dispatched") is not True:raise RuntimeError("Input dispatch not verified")
+            results.append({"step":i+1,"action":action,"ok":True})
+        except Exception as e:
+            return {"ok":False,"action":"plan","completed":results,"failed_step":i+1,"error":str(e)[:400],"note":"Inspect actual desktop before retrying; prior actions may have executed"}
+    out={"ok":True,"action":"plan","completed":results,"note":"Input dispatched; inspect final state to verify application outcome"}
+    if args.get("screenshot",True):
+        try:out["image"]=screenshot(environment())
+        except Exception as e:out["observation_error"]=str(e)[:300];out["ok"]=False
+    return out
+
+async def dispatch(action,args):
+    return await plan(args) if action=="plan" else await invoke(action,args)
+
+def main():
+    try:
+        if len(sys.argv)!=3 or len(sys.argv[2])>12000:raise ValueError("Usage: hermes-desktop ACTION JSON")
+        lockdir=Path.home()/".local/share/hermes-desktop"
+        lockdir.mkdir(mode=0o700,parents=True,exist_ok=True)
+        fd=os.open(lockdir/"seat.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,"w") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            result=asyncio.run(asyncio.wait_for(dispatch(sys.argv[1],json.loads(sys.argv[2])),timeout=100 if sys.argv[1]=="plan" else 35))
+        print(json.dumps(result,ensure_ascii=False))
+        if not result["ok"]:raise SystemExit(1)
+    except Exception as e:
+        while isinstance(e,BaseExceptionGroup) and e.exceptions:
+            e=e.exceptions[0]
+        print(json.dumps({"ok":False,"error":str(e)[:500]}))
+        raise SystemExit(1)
+if __name__=="__main__":main()

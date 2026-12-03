@@ -1,0 +1,89 @@
+# Native Pi graphical control and add-on discovery
+
+Verified on pi5, 2026-12-01: Raspberry Pi OS Labwc/Wayland, one 1440x900
+unrotated 1x output, existing computer-use-linux MCP. Its remote desktop
+portal path fails because Labwc does not offer RemoteDesktop; screenshot
+through that MCP fails in the remote task sandbox on a read-only capture lock.
+The installed owner-local controller combines computer-use-linux window
+discovery, focus and accessibility; grim + existing system Python Pillow
+for bounded JPEG screenshots; and native Wayland input from
+[wayland-mcp](https://github.com/alex-oleshkevich/wayland-mcp).
+
+Pinned Wayland MCP v0.5.2 Linux ARM64 archive SHA-256
+639620606b79477a15a758fe9d747368b55812ddde97f1daf8ce165ecf77f6f5,
+binary ~/.local/bin/wayland-mcp. Downloaded release, verified archive digest,
+extracted only the binary. Doctor confirmed screencopy, virtual pointer,
+virtual keyboard, layer shell, data control and AT-SPI; no portal remote
+desktop. No new daemon, privilege, package install, clipboard/recording
+tool exposure, or external port. The controller uses the existing owner
+execution identity and fixed upstream paths/arguments.
+
+Controller ~/.local/bin/hermes-desktop, source integrations/desktop/controller.py.
+Live acceptance: window listing, bounded screenshot, exact window focus,
+click entry, type "Hermes GUI test", verify field contents, click button,
+verify callback, terminate only temporary Tk fixture. Scroll/drag/key and
+real LinkedIn extension test not yet accepted. Shared desktop seat: never
+interfere with owner or concurrent agents. Require unique exact focused
+window title for native input; inspect fresh screenshot before acting.
+Currently input refuses scaled, rotated and multi-output layouts. Screenshots
+include original and returned dimensions; transform displayed image pixels
+to capture pixels. Native input never retries a failed portal action.
+No claim of comprehensive desktop parity, remote client image rendering,
+or safe simultaneous desktop sessions.
+
+Until external service deployment, use existing owner-authorized exec:
+
+    ~/.local/bin/hermes-desktop windows '{}'
+    ~/.local/bin/hermes-desktop screenshot '{}'
+    ~/.local/bin/hermes-desktop focus '{"window_title":"EXACT WINDOW TITLE"}'
+    ~/.local/bin/hermes-desktop click '{"window_title":"EXACT WINDOW TITLE","x":320,"y":131}'
+
+Coordinates above are examples, not instructions to click an unseen screen.
+Use the current screenshot and title; never guess.
+
+## Cloud clients
+
+MCP source registers desktop_action(node_id, action, arguments) and
+desktop_result(task_id). The latter returns actual MCP ImageContent plus
+dimensions for screenshots; node task access checks remain enforced.
+discover_addons(query) searches the reviewed scoped capability catalog and
+returns exact invocation routes. client_capabilities advertises discovery;
+initialization instructions require relevant add-ons before ad hoc shell
+automation. Skills are loaded on demand, not in bulk. The catalog records
+source/live distinctions; it is not a live probe. Existing scopes, approval
+rules and credentials are unchanged. This is not unrestricted automatic
+forwarding of every tool from every native MCP server.
+
+Run locally as authorized owner:
+
+    cd ~/personal-ai-infrastructure
+    git pull --ff-only origin auth-centralization
+    sudo bash deployment/install/upgrade-mcp-capabilities.sh
+
+This focused upgrade backs up installed MCP source, installs reviewed tool,
+instruction, catalog and skill files, checks registration, restarts only
+the external MCP service, and checks unauthenticated rejection. Existing
+API, node, OAuth, integration adapters and token files are preserved.
+Beeper socket migration is separate. Verify authenticated tools/list and
+desktop_action/desktop_result from external client after upgrade. Current
+production service still exposes the previous tool set; local owner upgrade
+is required because remote privileged installation is restricted.
+
+## Alternatives reviewed
+
+Pi Desktop Bridge (https://github.com/0xHayd3n/pi-desktop-bridge) uses SSH,
+WayVNC, private sockets and MCP images; appropriate for full desktop streams,
+not necessary for first native input milestone. Agent Desktop creates
+separate graphical sessions, which can cost extra RAM. FastMCP Gateway
+demonstrates progressive discovery; retain our existing auth architecture
+rather than running an additional gateway. Other portal-based tools require
+backend capabilities not available on Labwc.
+
+Mandatory browser cleanup: record ownership of created tabs, close unused
+tabs, verify closure and preserve user/other-agent windows. Do not blindly
+close the existing logged-in browser. Use the interactive native desktop
+only when requested and authorized.
+
+## Execution-only worker update
+
+The Pi helper derives its Wayland session from the owner runtime directory, not the local Hermes profile. An ambiguous session fails closed. Use `desktop_action(node_id, "screenshot", {"region_x":200,"region_y":100,"region_width":640,"region_height":400})` for a detailed crop. Map a returned image point to capture coordinates with `x = region_x + round(image_x * region_width / image_width)` and the analogous y formula; clamp to the final pixel in the crop. Use the exact focused window title and fresh screenshot for actions. The shared seat remains serialized. No local Oracle desktop execution, public VNC listener, or unbounded input replay is introduced.

@@ -1,0 +1,9 @@
+{
+  "name": "anthropic-webapp-testing",
+  "repository": "https://github.com/anthropics/skills",
+  "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+  "source": "skills/webapp-testing/SKILL.md",
+  "license": "Apache-2.0",
+  "mode": "curated-text-adapter",
+  "runtime": "not-installed"
+}

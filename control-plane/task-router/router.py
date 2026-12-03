@@ -5,6 +5,7 @@ from typing import Any, Dict
 from ..api.schema import TaskRequest
 from ..authorization.scopes import ScopeValidator
 from ..node_registry.registry import NodeRegistry
+from ..execution_placement import is_control_plane_node, is_control_plane_node_id, PLACEMENT_ERROR
 
 
 class TaskRouter:
@@ -20,6 +21,10 @@ class TaskRouter:
                 "status": "denied",
                 "error": f"Missing required scope: {task.required_scope}",
             }
+
+        # Placement applies independently of owner approval.
+        if is_control_plane_node_id(task.target_node) or is_control_plane_node(self.registry.get_node(task.target_node)):
+            return {"status": "denied", "error": PLACEMENT_ERROR}
 
         # 2. Explicit approval check
         if (
@@ -41,8 +46,8 @@ class TaskRouter:
 
         if not self.registry.is_online(task.target_node):
             return {
-                "status": "queued",
-                "message": f"Target node '{task.target_node}' is offline. Task queued for reconnect.",
+                "status": "error",
+                "message": f"Target node '{task.target_node}' is offline. Discover an online worker; never execute on Oracle.",
             }
 
         return {

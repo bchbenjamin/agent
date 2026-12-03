@@ -15,7 +15,7 @@ This is a direct tool interface, not an inference proxy. ChatGPT, Claude, Gemini
 
 ## Capability and memory policy
 
-Use `client_capabilities`, `list_nodes`, `submit_task` and `get_task`. Only fixed health probes are directly queued for external brains. Other exec and shell operations require the independent owner approval workflow. Poll an existing task ID; never repeat a mutation after an ambiguous response.
+Use `client_capabilities`, `list_nodes`, `submit_task` and `get_task`. The owner-bound trusted OAuth client can directly queue ordinary exec and shell operations. Other external clients are limited to fixed health probes without approval; high-impact operations retain independent owner approval. Poll an existing task ID; never repeat a mutation after an ambiguous response.
 
 Use `query_context`, then `read_context_document` with pagination, then `remember_context` for explicitly approved facts, outcomes or selected conversations. `owner_confirmed` is a client assertion, not an independently authenticated consent record. The server uses client-scoped provenance and content-addressed IDs, so identical records are idempotent and external clients cannot overwrite ordinary indexed documents via the index endpoint. No automatic bulk export, arbitrary chat history access, native MEMORY.md synchronization or implicit memory write is implemented.
 
@@ -58,3 +58,23 @@ If a restricted token file has already been issued, do not rerun the installer b
 ```
 
 Do not use shell tracing (`bash -x`) on credential-handling scripts. Report the failing phase and exit status, not secrets or raw environment files. Configure and test optional integrations separately after the baseline succeeds.
+
+
+## Terminal task contract
+
+The operation name is not its permission scope. Use the exact supported names:
+
+```json
+{"node_id":"pi5","operation":"exec","payload":{"argv":["hostname"],"timeout":10}}
+```
+
+```json
+{"node_id":"pi5","operation":"shell","payload":{"command":"pwd; ls","timeout":30}}
+```
+
+Use service_status or service_restart with payload.service. Timeout is in
+seconds (1–120); exec arrays are preferred to legacy quoted argv strings.
+Poll get_task using the returned task_id. HTTP 400 for unsupported operations
+(such as terminal or terminal:execute) is an input-contract error, not proof
+of connectivity failure. HTTP 403 is an authorization error. Never retry
+ambiguous mutations or bypass approval gates.

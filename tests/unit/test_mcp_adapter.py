@@ -41,6 +41,17 @@ def test_official_mcp_server_registers_expected_tools():
         "list_nodes",
         "get_node_status",
         "submit_task",
+        "browser_start",
+        "browser_fetch",
+        "browser_action",
+        "desktop_action",
+        "desktop_plan",
+        "file_action",
+        "desktop_result",
+        "discover_addons",
+        "list_shared_capabilities",
+        "read_shared_skill",
+        "read_owner_soul",
         "get_task",
         "query_context",
         "client_capabilities",
@@ -52,3 +63,30 @@ def test_official_mcp_server_registers_expected_tools():
         "list_native_conversations",
         "read_native_conversation",
     }
+
+
+def test_mcp_reverse_proxy_host_allowlist_keeps_rebinding_protection(monkeypatch):
+    from pai_mcp.server import _mcp_transport_security
+
+    monkeypatch.setenv("PAI_MCP_ALLOWED_HOSTS", "hermes-agent.tailnet.example,api.example.test:8443")
+    settings = _mcp_transport_security()
+
+    assert settings.enable_dns_rebinding_protection is True
+    assert "127.0.0.1:*" in settings.allowed_hosts
+    assert "localhost:*" in settings.allowed_hosts
+    assert "hermes-agent.tailnet.example" in settings.allowed_hosts
+    assert "api.example.test:8443" in settings.allowed_hosts
+    assert settings.allowed_origins == []
+
+
+def test_mcp_reverse_proxy_host_allowlist_rejects_wildcards(monkeypatch):
+    from pai_mcp.server import _mcp_transport_security
+
+    monkeypatch.setenv("PAI_MCP_ALLOWED_HOSTS", "*.example.test")
+
+    try:
+        _mcp_transport_security()
+    except ValueError as exc:
+        assert "exact DNS names" in str(exc)
+    else:
+        raise AssertionError("wildcard MCP hosts must remain disallowed")

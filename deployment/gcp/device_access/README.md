@@ -1,46 +1,110 @@
-# GCP device access relay
+# GCP device relay
 
-This is Project B, independent of `/opt/ai-gateway`. Tailscale remains the private network and identity layer. The Pi initiates an SSH reverse forward to the VPS; GCP listens on loopback for that forward, so the VPS does not need a public route into the Pi. Nginx listens only on the VPS Tailscale address at port 18080 and allows tailnet source ranges. The Nginx service runs as the unprivileged `device-access` account and has its own configuration, logs, and systemd lifecycle.
+This is the device-access project, independent of `/opt/ai-gateway`. GCP is
+the public Cloudflare Tunnel/Nginx edge. The canonical Hermes API, Personal AI
+API and MCP are on Oracle `hermes-agent` (`100.124.153.66`) and are served to
+the tailnet by Tailscale Serve at
+`https://hermes-agent.tail7fd6e5.ts.net`. Nginx verifies the Serve
+certificate and forwards only the allowlisted Hermes paths. It preserves
+OAuth bearer authentication, Origin, session and MCP protocol headers, SSE
+streaming, and request cancellation/connection closure. Tailscale Funnel is
+disabled; the application endpoints remain authenticated.
 
-The initial route set is deliberately limited:
+## Current public routing
 
-| Relay URL | Pi origin | Authentication boundary |
+The existing hostname and OAuth issuer are preserved:
+
+| Public URL | Current upstream | Authentication |
 | --- | --- | --- |
-| `http://ai-gateway-hermes:18080/pi/api/<approved-path>` | Caddy `api.hermes.bchbenjamin.in`, port 18080 | Caddy path allowlist and Hermes/Personal AI bearer authentication |
-| `http://ai-gateway-hermes:18080/pi/mcp/mcp` | Caddy `mcp.hermes.bchbenjamin.in`, port 18080 | Caddy path allowlist and Personal AI scoped bearer token |
+| `https://relay-gcp.bchbenjamin.in/pi/api/<approved-path>` | Oracle Tailscale Serve `/` (TLS-verified) | Hermes/Personal AI bearer or OAuth introspection on Oracle |
+| `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp` | Oracle Tailscale Serve `/mcp` (TLS-verified) | OAuth/scoped bearer validated by the MCP service |
+| `https://relay-gcp.bchbenjamin.in/pi/auth`, `/pi/token`, discovery and JWKS | Oracle `100.124.153.66:18083` over Tailscale | Existing owner login, consent, PKCE and issuer/audience checks |
+| `https://relay-gcp.bchbenjamin.in/gateway/*` | Independent GCP AI Gateway staging service | Gateway API credential; no personal context or device authority |
 
-The existing staging hostname also supports the separately allowlisted AI Gateway routes at `https://relay-gcp.bchbenjamin.in/gateway/`. This edge mapping is only a shared Cloudflare/Nginx entry point: the Gateway is a separate unprivileged systemd service bound to loopback `127.0.0.1:18082`, with its own environment, state, logs, and lifecycle. `/gateway/` accepts only Claude Messages/model/capabilities, Codex Responses/Chat Completions/model/capabilities, unified model discovery, and health; other paths (including admin and device ingress routes) return 404. The inference client bearer is still validated by the Gateway. The Nginx staging snippet disables proxy buffering for SSE. Do not add AI Gateway paths to production DNS until staging acceptance passes.
+The GCP OAuth process remains installed as a recovery copy and as a private
+compatibility endpoint, but public Hermes authorization routes now go to the
+Oracle service. The private token introspection listener is never proxied
+publicly. No Cloudflare DNS, tunnel, firewall or billing settings were changed
+for this cutover.
 
-Hermes and Personal AI remain on the Pi. Beeper stays private on the Pi and is not directly mapped by this relay. To add a device, add a separately scoped reverse-forward service and a specific Nginx location. Never use an unrestricted path proxy or bind this listener to `0.0.0.0`, `[::]`, the VPC address, or the external IPv6 address. The Tailscale overlay encrypts transport; individual application credentials remain required at the origin.
+The production route was switched on 2026-12-03 after a Tailscale TLS test.
+Public verification returned HTTP 200 for authorization-server, protected-
+resource and OIDC metadata; unauthenticated MCP returned HTTP 401 with the
+protected-resource challenge. The existing ChatGPT OAuth connector then read
+its current scopes and the live Pi node through Oracle, and submitted a real
+Pi `uptime` task which completed successfully. The source and Oracle SQLite
+databases are still divergent; see the migration runbook before retiring any
+Pi services.
 
-## Optional public HTTPS ingress
+## Network and services
 
-The `device-access-cloudflared.service` is separate from both the Gateway and private Nginx proxy. It uses the remotely managed `gcp-device-relay` token from `/etc/device-access/cloudflared.token` (root-owned, group `device-access`, mode `0640`) and forces HTTP/2 transport. UDP/QUIC prechecks fail on this VM, while four HTTP/2 tunnel connections register successfully over IPv6. The Cloudflare public-hostname origin is `http://100.86.220.83:18080`; Nginx itself listens only on the Tailscale address. Pi API/MCP bearer authentication remains mandatory.
+- `device-access-proxy.service` is an unprivileged Nginx process bound only to
+  the GCP Tailscale IP on port 18080. Its catch-all path returns 404.
+- `device-access-cloudflared.service` connects the existing Cloudflare named
+  tunnel to that Tailscale-only listener. Do not change tunnel configuration
+  or public records as part of host maintenance.
+- `hermes-auth.service` on Oracle binds to its Tailscale address on 18083
+  (public OAuth routes via Nginx) and 18084 (private token introspection).
+- Oracle Tailscale Serve publishes only the API/MCP Caddy routes to the
+  tailnet. It does not expose Beeper, arbitrary ports, or the Pi's desktop.
+- The Pi remains an outbound execution node. No SSH reverse tunnel is needed
+  for public Hermes ingress. SSH remains separately available for
+  administration and recovery.
 
-Use a new staging hostname first. Map the staging hostname to this origin in the Cloudflare Tunnel dashboard, then test unauthenticated and invalid credentials, valid scoped MCP initialization/tool calls, and the node-task path. Do not point production DNS at this relay until the replacement has passed tests. A named Tunnel needs a Cloudflare account, a domain in that account, and a connector token; no public IPv4, inbound firewall rule, router port-forward, or paid Access policy is required for the published app. If Cloudflare account authorization is unavailable, keep this service disabled and use the private Tailscale path. Cloudflare Quick Tunnels are temporary and unsuitable for production; they also do not support SSE.
+The separate AI Gateway may use the same GCP reverse proxy only for its
+explicit `/gateway/` staging route. It retains its own service account,
+configuration, client credential and runtime. Never pass Personal AI
+credentials to it or use it to execute device operations.
 
-The named staging tunnel `relay-gcp.bchbenjamin.in` is active. Through its HTTPS `/pi/mcp/mcp` route, missing and invalid bearers returned 401; an existing scoped credential initialized MCP, discovered all 13 tools, found the Pi online, and completed an actual read-only `uptime` task. Production DNS was not changed. Cloudflare currently issues a managed challenge (HTTP 403, `cf-mitigated: challenge`) on `/gateway/*` before reaching Nginx; it has not been bypassed. Public inference testing is therefore blocked at the Cloudflare edge, while private Tailscale Gateway tests work.
+## Install or reproduce
 
-## Install
+Transfer this directory from the checked-out `bchbenjamin/agent` repository
+to GCP and run `sudo bash install-gcp.sh`. Its upstream defaults are the
+Oracle Hermes Tailscale Serve IP/name; overrides are `HERMES_SERVE_IP` and
+`HERMES_SERVE_DNS_NAME`. The installer validates the tailnet address, the
+`.ts.net` certificate name, the GCP Tailscale listener and `ens4`, backs up
+the existing proxy configuration, preserves an installed OAuth include, and
+does not create cloud resources or change firewall/DNS settings.
 
-On GCP, transfer this directory from the Pi's checked-out `bchbenjamin/agent` repository and run `sudo bash install-gcp.sh`. The script installs Nginx, nftables, vnStat and cloudflared only if absent, prevents package post-install from starting Nginx's default public listener, installs the independent device-access units, and starts the egress guard timer. It does not create cloud resources or alter Google firewall rules. If `/etc/device-access/cloudflared.token` exists, the installer sets root:device-access ownership and mode `0640`, then enables the named tunnel; otherwise the unit remains inactive.
-
-On the Pi, run `bash install-pi-tunnel-user.sh` as `bchbenjamin`. The user unit uses the existing Tailscale SSH identity and pinned MagicDNS host key; it stores no new private key or token. User lingering must be enabled. The only forwarded GCP listener is `127.0.0.1:18081`, forwarding to the Pi's loopback Caddy origin at `127.0.0.1:18080`.
-
-## Egress guard
-
-vnStat persistently monitors `ens4`. The independent systemd timer checks usage each minute. At 500 MiB it records a warning. At 700 MiB it drops other outbound packets on `ens4` using a dedicated nftables output chain. Tailscale-marked transport, GCP metadata, private VPC destinations, link-local IPv6 and replies to IAP SSH from `35.235.240.0/20` are exempt so the owner can recover. Missing or malformed vnStat data fails closed for ordinary Internet egress and logs the reason. A new UTC month clears the restriction after valid fresh counters are read.
-
-This is a conservative local safeguard, not a cloud billing cap. It cannot count egress before vnStat was installed, traffic may cross a threshold between checks, traffic through exempt management paths is not limited, and traffic on other project resources shares account-level allowances. Google documents separate Compute Engine free egress and Standard Tier prices; the actual subnet/VM IPv6 network tier and current billing-account usage require authenticated Cloud Console/API access. Verify those before relying on a free allowance. Do not infer a universal free 200 GiB limit.
-
-Test the kernel restriction without Internet traffic using `sudo /usr/local/sbin/device-access-egress-guard --self-test`. The self-test drops one datagram addressed only to RFC 5737 TEST-NET and removes its temporary nftables table.
+The Pi's old Tailscale Serve route and local production services are retained
+for rollback and local integrations. Do not direct the public relay back to
+the Pi until control-plane state has been reconciled and a fresh public MCP
+task test passes.
 
 ## Operations and rollback
 
-- Proxy: `sudo systemctl status device-access-proxy`; `sudo systemctl restart device-access-proxy`.
-- Public tunnel: `sudo systemctl status device-access-cloudflared`; `sudo systemctl restart device-access-cloudflared`. It is independent of the AI Gateway and remains disabled without its protected token file.
-- Egress monitor: `sudo systemctl status device-access-egress-guard.timer`; `sudo journalctl -u device-access-egress-guard.service`.
-- Pi tunnel: `systemctl --user status device-access-pi-tunnel`; stop/disable it on the Pi to close the GCP loopback forward.
-- Remove the relay by stopping/disabling `device-access-proxy.service`, removing its unit and `/etc/device-access/nginx.conf`; do not stop Tailscale.
-- To recover after an accidental egress restriction, use Tailscale SSH or IAP SSH, run `sudo systemctl disable --now device-access-egress-guard.timer`, then `sudo nft delete table inet device_access_guard`. Inspect the counter and pricing before re-enabling.
-- No AI Gateway unit is part of this relay. Stopping either service does not stop the other.
+Check the proxy with `sudo systemctl status device-access-proxy` and validate
+its configuration with `sudo nginx -t -c /etc/device-access/nginx.conf`.
+The pre-Oracle Nginx and OAuth route files are backed up root-only in
+`/var/backups/device-access/`. To roll back the public device routes, restore
+the matching pre-cutover `nginx.conf` and `hermes-auth.locations.conf` pair,
+run `nginx -t -c /etc/device-access/nginx.conf`, then reload only
+`device-access-proxy.service`. This returns public API/MCP and OAuth traffic
+to the prior Pi/GCP path; do not remove the Oracle service or its database.
+
+`sudo systemctl status device-access-cloudflared` checks the named tunnel.
+`sudo journalctl -u device-access-proxy -u device-access-cloudflared` shows
+transport health; redact request data before sharing logs. Do not enable
+Funnel, bind Nginx to a public/VPC interface, or expose ports 8000, 8642,
+8765, 18083 or 18084 directly.
+
+## Outstanding migration gates
+
+- The Pi and Oracle control-plane databases both pass integrity and audit
+  checks, but have diverged since the staging snapshot. Do not overwrite
+  either database. Two stale Pi approval-required probes were canceled via
+  the owner-only API; two higher-impact requests remain approval-required.
+  Reconcile task and audit history before disabling the Pi API/MCP.
+- Oracle Hermes inference completed a real Personal AI MCP tool cycle and
+  read-only Pi uptime task. Telegram polling was transferred to Oracle;
+  Oracle logs show polling connected, its webhook is unset, and the Pi
+  gateway is stopped and disabled from autostart. An owner-initiated Telegram
+  reply test remains pending.
+- The official Beeper Server x86-64 stable and nightly artifacts currently
+  fail `execve` on Oracle Linux with `ENOEXEC`; the Pi Beeper installation
+  remains in service. Do not retire it until a working, authenticated Oracle
+  headless server passes read-only account/message checks.
+- OCI instance-principal access on `oci-beeper` can list regions but lacks
+  Compute and Limits read authorization. The Ampere worker is not operational
+  until an owner-authorized policy grants only the necessary inspect/create
+  rights in the intended compartment and the Always Free quota is confirmed.

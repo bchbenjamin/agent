@@ -9,13 +9,15 @@
 | nodes:read | List nodes, inspect node status, submit service status task | Requires registered node |
 | files:read | Reserved for future structured file tools | Current broad file access is through scoped terminal execution |
 | files:write | Reserved for future structured file tools | User-workspace writes are possible through terminal execution |
-| terminal:execute | Submit argv or shell tasks to a node | Shell and sensitive commands require approval |
+| terminal:execute | Submit argv or shell tasks to a node | Standard clients retain approval gates; an owner-configured exact OAuth client may run ordinary work as the device account without repeated approval. |
 | services:manage | Submit service management tasks | Service restart requires approval and helper allowlist |
 | deploy:execute | Deployment task scope | Not yet exposed as a remote task operation |
 | tasks:approve | List and approve tasks awaiting explicit approval | Separate from task submission |
 | nodes:admin | Administrative override for scopes and node management | Reserve for owner/admin clients |
 
 ## Client separation
+
+Owner-trusted ChatGPT execution is configured separately from OAuth scopes. See [trusted ChatGPT execution](trusted-chatgpt-execution.md) for the exact client/subject/issuer binding, retained high-impact approvals, deployment, and revocation procedure. External clients still cannot approve their own tasks or administer nodes.
 
 Issue one token per client. Do not reuse the AI Gateway key as a Personal AI API token. Production token administration runs as the pai-api system account because the database is not readable by bchbenjamin or node-agent processes.
 

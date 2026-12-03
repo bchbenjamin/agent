@@ -14,6 +14,14 @@ API_USER="pai-api"
 MCP_USER="pai-mcp"
 ADMIN_TOKEN_FILE=/etc/personal-ai/admin-token
 
+FULL_OWNER_SUDO=false
+case "${1:-}" in
+  "") ;;
+  --full-owner-sudo) FULL_OWNER_SUDO=true ;;
+  *) echo "Usage: $0 [--full-owner-sudo]" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || { echo "Too many arguments" >&2; exit 2; }
+
 if [ "$(id -u)" -eq 0 ] || [ "$USER" != "$USER_NAME" ]; then
   echo "Run as the unprivileged $USER_NAME account with sudo access." >&2
   exit 1
@@ -151,6 +159,10 @@ fi
 
 sudo systemctl restart personal-ai-node.service
 sudo systemctl restart personal-ai-mcp.service
+
+if [[ "$FULL_OWNER_SUDO" == true ]]; then
+  bash "$REPO_ROOT/deployment/install/configure-owner-sudo.sh" --full-owner-sudo
+fi
 
 echo "Personal AI API, MCP adapter and Pi node agent are installed."
 echo "API health: $(curl -fsS http://127.0.0.1:8000/health)"

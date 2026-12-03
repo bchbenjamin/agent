@@ -1,0 +1,9 @@
+{
+  "name": "addy-ci-cd",
+  "repository": "https://github.com/addyosmani/agent-skills",
+  "commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+  "source": "skills/ci-cd-and-automation/SKILL.md",
+  "license": "MIT",
+  "mode": "curated-text-adapter",
+  "runtime": "guidance-only"
+}

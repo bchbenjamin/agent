@@ -50,6 +50,41 @@ checkout. It can be run without the SSD mounted. It points the stable `~/Applica
 the newest installed ARM64 AppImage, then installs the graphical-session-aware
 system unit. Current installers do not enable the legacy SSD recovery timer. It does not stop or start Beeper when a desktop process is open.
 
+## Optional full owner sudo
+
+The default installer leaves the existing owner sudo policy unchanged and
+keeps dedicated service-account permissions restricted. The Pi owner has
+explicitly requested full passwordless sudo for native Hermes. On a new
+installation, choose:
+
+    bash deployment/install/install-personal-ai.sh --full-owner-sudo
+
+For an existing Pi, use only the narrow configuration script, not the full
+installer:
+
+    bash deployment/install/configure-owner-sudo.sh --full-owner-sudo
+
+This requires existing administrator authentication. It validates sudoers,
+installs a root-owned mode-0440 file, and tests a noninteractive root probe.
+It does not grant unrestricted sudo to pai-agent, pai-api or pai-mcp, or
+change the remote MCP authorization code.
+
+**Security consequence:** native Hermes and owner-level remote task processes
+share UID 1000. Passwordless sudo is account-wide, not isolated to Telegram.
+Any process running as that account can elevate to root, including code
+executed by an authorized remote client. Existing API approval checks are
+not an OS-level sandbox once this is enabled. Do not enable on untrusted
+workers; never expose the owner execution token publicly. Root access must
+remain subject to the owner's intended task and existing application policy.
+
+To remove only the new rule, preserving other sudo configuration:
+
+    bash deployment/install/configure-owner-sudo.sh --remove-full-owner-sudo
+
+After applying, verify `sudo -k -n id -u` returns 0 from the native owner account.
+The full-owner setting is opt-in; omitting the flag does not remove an
+existing rule. Do not run broad apt autoremove as part of removing Firefox.
+
 ## Services
 
 System services:
@@ -160,3 +195,22 @@ one-run recovery and credential rotation procedure in
 [SSD-less recovery](ssdless-recovery.md). It checks data sources before
 creating a fresh control-plane DB and preserves old credentials in a
 root-only backup.
+
+
+### Verified native Hermes sudo behavior
+
+2026-12-01: the Pi owner applied the opt-in full-owner-sudo rule.
+An uncached `sudo -k -n id -u` probe returned exit 0 and UID 0.
+The native Hermes gateway runs as the owner UID 1000 with NoNewPrivileges=0
+and Seccomp=0. An instruction was added to the canonical profile SOUL.md:
+for owner-requested administrative work, use noninteractive sudo and verify
+its actual result rather than assuming a password is necessary. Never request
+the password through chat. Explain any proposed change to the owner's access
+policy before implementing it.
+
+The external MCP runner's separate direct privilege-escalation restriction
+remains in place. Do not confuse it with the native terminal's OS privileges.
+The native terminal tool end-to-end probe was not completed (the diagnostic
+interpreter did not load the native dependencies). No MCP service upgrade
+was performed by this diagnostic. The policy text was updated on disk;
+application by an already-running conversation has not been verified.

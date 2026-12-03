@@ -1,0 +1,21 @@
+{
+  "name": "ui-design-catalog",
+  "repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+  "commit": "a45cc5703bdfaa7899fa09143892b563eb1c7ccc",
+  "source": ".claude/skills/ui-ux-pro-max/SKILL.md",
+  "license": "MIT",
+  "mode": "curated-csv-subset",
+  "runtime": "local stdlib search; upstream generator not installed",
+  "files": [
+    "styles.csv",
+    "colors.csv",
+    "typography.csv",
+    "products.csv",
+    "ux-guidelines.csv",
+    "motion.csv",
+    "charts.csv",
+    "stacks/react.csv",
+    "stacks/shadcn.csv",
+    "stacks/html-tailwind.csv"
+  ]
+}

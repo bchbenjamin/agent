@@ -1,0 +1,9 @@
+{
+  "name": "archify",
+  "repository": "https://github.com/tt-a1i/archify",
+  "commit": "f52dc31789b8babc4b0ecf1e15b90a2412d12903",
+  "source": "archify/SKILL.md",
+  "license": "Apache-2.0",
+  "mode": "curated-text-adapter",
+  "runtime": "not-installed"
+}

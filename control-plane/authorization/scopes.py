@@ -1,5 +1,12 @@
 """Central authorization scope catalog and operation policy."""
 
+import json
+import os
+import re
+import stat
+from pathlib import Path
+from typing import Any
+
 SCOPE_CONTEXT_READ = "context:read"
 SCOPE_CONTEXT_WRITE = "context:write"
 SCOPE_NODES_READ = "nodes:read"
@@ -79,6 +86,96 @@ SENSITIVE_EXECUTABLES = {
     "pnpm",
 }
 
+TRUSTED_EXECUTION_POLICY_FILE = "/etc/personal-ai/trusted-execution-clients.json"
+TRUSTED_CLIENT_ID_PATTERN = re.compile(r"^oauth-[a-f0-9]{24}$")
+TRUSTED_HIGH_IMPACT_EXECUTABLES = {
+    "wipefs", "mkfs", "mkfs.ext4", "mkfs.vfat", "fdisk", "parted", "sfdisk",
+    "rm", "shred", "truncate", "mount", "umount", "reboot", "shutdown",
+    "poweroff", "halt",
+}
+TRUSTED_HIGH_IMPACT_SHELL = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:wipefs|mkfs(?:\.[A-Za-z0-9_-]+)?|fdisk|parted|sfdisk|"
+    r"rm|shred|truncate|mount|umount|reboot|shutdown|poweroff|halt)(?![A-Za-z0-9_-])"
+    r"|\bsystemctl\s+(?:stop|disable|restart|reboot|poweroff)\b"
+    r"|\bgit\s+(?:clean|reset)\b"
+    r"|\bdd\b[^;&|\n]*(?:of=/dev/|of\s+/dev/)"
+    r"|\b(?:chmod|chown)\b[^;&|\n]*\s-R(?:\s|$)",
+    re.IGNORECASE,
+)
+
+
+def parse_trusted_execution_policy(raw: str) -> dict[str, dict[str, str]]:
+    """Parse an owner-managed allowlist keyed by authenticated OAuth client ID."""
+    if len(raw) > 32768:
+        raise ValueError("trusted-execution policy exceeds size limit")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError("unsupported trusted-execution policy version")
+    entries = data.get("trusted_clients")
+    if not isinstance(entries, list) or len(entries) > 32:
+        raise ValueError("trusted_clients must be a bounded list")
+    parsed: dict[str, dict[str, str]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("trusted client entry must be an object")
+        client_id = entry.get("client_id")
+        user = entry.get("user")
+        issuer = entry.get("issuer")
+        if (
+            not isinstance(client_id, str)
+            or not TRUSTED_CLIENT_ID_PATTERN.fullmatch(client_id)
+            or not isinstance(user, str)
+            or not user
+            or len(user) > 256
+            or not isinstance(issuer, str)
+            or not issuer.startswith("https://")
+            or len(issuer) > 512
+            or client_id in parsed
+            or set(entry) != {"client_id", "user", "issuer"}
+        ):
+            raise ValueError("invalid or duplicate trusted client entry")
+        parsed[client_id] = {"user": user, "issuer": issuer}
+    return parsed
+
+
+def load_trusted_execution_policy(
+    path: str = TRUSTED_EXECUTION_POLICY_FILE,
+) -> dict[str, dict[str, str]]:
+    """Load only a root-owned, non-group/world-writable owner policy file."""
+    target = Path(path)
+    try:
+        info = target.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) & 0o022
+            or info.st_size > 32768
+        ):
+            return {}
+        return parse_trusted_execution_policy(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+
+
+def is_trusted_execution_client(
+    client: dict[str, Any],
+    policy: dict[str, dict[str, str]] | None = None,
+) -> bool:
+    """Trust only an exact, owner-configured OAuth identity; never client claims."""
+    if (
+        client.get("client_type") != "external-brain"
+        or not client.get("oauth_issuer")
+        or not client.get("client_id")
+    ):
+        return False
+    configured = policy if policy is not None else load_trusted_execution_policy()
+    entry = configured.get(client["client_id"])
+    return bool(
+        entry
+        and entry.get("user") == client.get("user")
+        and entry.get("issuer") == client.get("oauth_issuer")
+    )
+
 
 class ScopeValidator:
     @staticmethod
@@ -140,3 +237,49 @@ class ScopeValidator:
         ):
             return True
         return False
+
+    @staticmethod
+    def trusted_execution_requires_approval(operation: str, payload: dict) -> bool:
+        """Keep high-impact boundaries while allowing ordinary trusted user work."""
+        op = operation.strip().lower()
+        if op in {
+            "service_restart", "system:reboot", "system:shutdown", "storage:format",
+            "storage:wipe", "services:stop", "services:disable", "deploy:rollback",
+        }:
+            return True
+        if op == "exec":
+            argv = payload.get("argv", [])
+            if isinstance(argv, str):
+                import shlex
+
+                try:
+                    argv = shlex.split(argv)
+                except ValueError:
+                    return True
+            if not isinstance(argv, list) or not argv:
+                return False
+            executable = str(argv[0]).rsplit("/", 1)[-1].lower()
+            if executable in TRUSTED_HIGH_IMPACT_EXECUTABLES:
+                return True
+            if executable == "dd" and any(str(x).startswith("of=/dev/") for x in argv):
+                return True
+            if executable == "systemctl" and any(
+                str(x).lower() in {"stop", "disable", "restart", "reboot", "poweroff"}
+                for x in argv
+            ):
+                return True
+            if executable == "git" and any(
+                str(x).lower() in {"clean", "reset"} for x in argv[1:]
+            ):
+                return True
+            if executable in {"chmod", "chown"} and "-R" in argv:
+                return True
+            return False
+        if op == "shell":
+            command = payload.get("command", "")
+            return not isinstance(command, str) or bool(
+                TRUSTED_HIGH_IMPACT_SHELL.search(command)
+            )
+        return ScopeValidator.requires_explicit_approval(op) or (
+            ScopeValidator.requires_payload_approval(op, payload)
+        )

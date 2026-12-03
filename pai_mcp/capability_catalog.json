@@ -1,0 +1,404 @@
+{
+  "as_of": "2026-11-30",
+  "description": "Reviewed inventory, not a live health report. Availability depends on the deployed version, node and caller scopes. Oracle is control-plane-only; all development and execution use eligible workers.",
+  "capabilities": [
+    {
+      "id": "personal_ai",
+      "kind": "native-mcp",
+      "access": "existing scoped Personal AI API/MCP",
+      "scope": "nodes:read",
+      "state": "live",
+      "dependencies": [
+        "Personal AI API",
+        "SQLite",
+        "OAuth",
+        "Tailscale relay"
+      ],
+      "doc": "docs/deployment/external-brain-mcp.md"
+    },
+    {
+      "id": "shared_memory",
+      "kind": "native-mcp",
+      "access": "query_context / remember_context",
+      "scope": "context:read",
+      "state": "live",
+      "dependencies": [
+        "SQLite FTS index"
+      ],
+      "doc": "docs/deployment/external-brain-mcp.md"
+    },
+    {
+      "id": "simular_box",
+      "kind": "native-mcp",
+      "access": "native Box MCP; external read-only allowlist and fixed health probes",
+      "scope": "box:read",
+      "state": "partial-federation",
+      "dependencies": [
+        "Simulax Box",
+        "upstream credential"
+      ],
+      "doc": "docs/deployment/external-brain-mcp.md"
+    },
+    {
+      "id": "beeper",
+      "kind": "native-mcp",
+      "access": "external read_integration verified: eight accounts and Telegram search",
+      "scope": "beeper:read",
+      "state": "external-headless-bridge-verified",
+      "dependencies": [
+        "Beeper CLI 0.6.4",
+        "Beeper Server 4.3.366",
+        "user systemd"
+      ],
+      "doc": "integrations/beeper/README.md"
+    },
+    {
+      "id": "computer-use-linux",
+      "kind": "native-mcp",
+      "access": "desktop controller and 6-step plan verified on Pi; previous 21-tool external upgrade live; new desktop_plan wrapper staged",
+      "scope": "terminal:execute",
+      "state": "desktop-live-plan-wrapper-staged",
+      "dependencies": [
+        "computer-use-linux",
+        "wayland-mcp v0.5.2 ARM64",
+        "grim",
+        "system Python Pillow",
+        "AT-SPI",
+        "Labwc shared seat"
+      ],
+      "doc": "docs/deployment/desktop-control.md"
+    },
+    {
+      "id": "browser",
+      "kind": "node-tool",
+      "access": "Disposable headless localhost QA verified: navigate/snapshot/type/click/HTTP POST/close; existing credential profile remains unchanged",
+      "scope": "terminal:execute",
+      "state": "localhost-qa-verified-authenticated-profile-pending",
+      "dependencies": [
+        "Chrome ARM64",
+        "Python",
+        "user systemd"
+      ],
+      "doc": "docs/deployment/browser-control.md"
+    },
+    {
+      "id": "knowledge",
+      "kind": "node-tool",
+      "access": "Nogon native MCP through owner-private Unix socket and authorized exec",
+      "scope": "terminal:execute",
+      "state": "live-index-search",
+      "dependencies": [
+        "Nogon 0.22.0",
+        "SQLite",
+        "user systemd"
+      ],
+      "doc": "integrations/knowledge/README.md"
+    },
+    {
+      "id": "unslop-anything",
+      "kind": "skill",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "scope": "context:read",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "Unslop 3.3.1",
+        "Node >=18 for optional detector"
+      ],
+      "doc": "docs/deployment/shared-capabilities.md"
+    },
+    {
+      "id": "ai-gateway",
+      "kind": "inference-provider",
+      "access": "separate Gateway API, not a device-control scope",
+      "scope": null,
+      "state": "separate-service",
+      "dependencies": [
+        "LiteLLM",
+        "Turso",
+        "inference providers"
+      ],
+      "doc": "docs/deployment/current-state.md"
+    },
+    {
+      "id": "addy-ci-cd",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "addy-documentation",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "addy-security",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/addyosmani/agent-skills@e997ac5b9a74",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "anthropic-webapp-testing",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/anthropics/skills@e4bb5d960d87",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "archify",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/tt-a1i/archify@f52dc31789b8",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "graphify",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/Graphify-Labs/graphify@5d962d2da8a9",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "matt-architecture",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/mattpocock/skills@adadb05629fd",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "matt-debug",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/mattpocock/skills@adadb05629fd",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "ponytail",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/DietrichGebert/ponytail@ebd8654c2c62",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "superpowers-planning",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/obra/superpowers@22f0b463e7a5",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "superpowers-tdd",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/obra/superpowers@22f0b463e7a5",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "superpowers-verification",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/obra/superpowers@22f0b463e7a5",
+        "guidance-only"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "taste-skill",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/Leonxlnx/taste-skill@952435f63ace",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native skill enabled; external shared skill reader registered on server; client schema refresh pending",
+      "state": "native-enabled-external-reader-installed",
+      "dependencies": [
+        "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@8dcc92c1970f",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "awesome-claude-skills",
+      "kind": "reference-catalog",
+      "scope": "context:read",
+      "access": "upstream discovery reference only",
+      "state": "reference-only",
+      "dependencies": [
+        "https://github.com/ComposioHQ/awesome-claude-skills@be2a406907dbc61b73e6827ded415c96139d13a2"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "oauth-session-controls",
+      "kind": "owner-ui",
+      "scope": null,
+      "access": "owner-authenticated HTTPS page via Telegram auth-sessions skill; no external admin MCP tool",
+      "state": "source-ready-gcp-deployment-pending",
+      "dependencies": [
+        "Hermes OAuth",
+        "oidc-provider 9.15.1",
+        "Neon PostgreSQL",
+        "existing Telegram gateway"
+      ],
+      "doc": "docs/deployment/centralized-oauth.md"
+    },
+    {
+      "id": "filesystem",
+      "kind": "node-tool",
+      "scope": "files:read",
+      "access": "bounded project-root file controller live via authorized exec; external file_action wrapper staged",
+      "state": "local-verified",
+      "dependencies": [
+        "Python stdlib",
+        "existing terminal and files scopes"
+      ],
+      "doc": "docs/deployment/box-parity.md"
+    },
+    {
+      "id": "playwright",
+      "kind": "native-mcp",
+      "scope": "terminal:execute",
+      "access": "native profile stdio configured; owner must install and authorize extension before use; no external direct proxy",
+      "state": "server-discovery-verified-extension-pending",
+      "dependencies": [
+        "@playwright/mcp 0.0.86",
+        "Hermes Node 26.12.1",
+        "existing Chrome",
+        "official Playwright extension"
+      ],
+      "doc": "docs/deployment/box-parity.md"
+    },
+    {
+      "id": "desktop-viewer",
+      "kind": "owner-ui",
+      "scope": null,
+      "access": "owner-local hermes-viewer start/stop; noVNC HTML and WebSocket/RFB transport verified; SSH tunnel and owner VNC login required",
+      "state": "loopback-transport-verified-owner-login-pending",
+      "dependencies": [
+        "noVNC 1.7.0",
+        "websockify 0.13.0",
+        "existing WayVNC",
+        "SSH"
+      ],
+      "doc": "docs/deployment/box-parity.md"
+    },
+    {
+      "id": "impeccable",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "Native skill discovery verified on pi5; external shared-skill update staged",
+      "state": "native-enabled-external-staged",
+      "dependencies": [
+        "https://github.com/pbakaus/impeccable@d0a9235405a0",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/design-stack.md"
+    },
+    {
+      "id": "emil-design-eng",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "Native skill discovery verified on pi5; external shared-skill update staged",
+      "state": "native-enabled-external-staged",
+      "dependencies": [
+        "https://github.com/emilkowalski/skills@cdc447ac47ad",
+        "not-installed"
+      ],
+      "doc": "docs/deployment/design-stack.md"
+    },
+    {
+      "id": "ui-design-catalog",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "Native skill discovery verified on pi5; external shared-skill update staged; hermes-design-search live, colors/dashboard returned 3 matches; additional local eight-library component reference index",
+      "state": "native-enabled-external-staged",
+      "dependencies": [
+        "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@a45cc5703bdf",
+        "local stdlib search; upstream generator not installed"
+      ],
+      "doc": "docs/deployment/design-stack.md"
+    },
+    {
+      "id": "owner-soul",
+      "kind": "node-tool",
+      "scope": "context:read",
+      "access": "Current owner SOUL reader verified directly on pi5; external tool registration pending; requires context:read and terminal:execute",
+      "state": "native-read-verified-external-wrapper-staged",
+      "dependencies": [
+        "Pi native SOUL.md",
+        "existing owner task runner"
+      ],
+      "doc": "docs/deployment/owner-soul.md"
+    }
+  ]
+}

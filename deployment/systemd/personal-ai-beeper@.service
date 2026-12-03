@@ -1,0 +1,17 @@
+[Unit]
+Description=Hermes read-only Beeper request
+[Service]
+Type=exec
+User=bchbenjamin
+Group=bchbenjamin
+Environment=HOME=/home/bchbenjamin
+ExecStart=/usr/bin/python3 /opt/personal-ai/integrations/beeper/socket_bridge.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=35
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+UMask=0077

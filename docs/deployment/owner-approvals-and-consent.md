@@ -1,0 +1,135 @@
+# Owner approvals and individual OAuth permissions
+
+The owner chooses each requested scope at consent. Optional permissions and
+ChatGPT implicit renewal are unchecked by default; OpenID identity is mandatory
+only if requested. Server-side validation rejects tampered scope selections and
+persists the selected subset in both the OIDC grant and resource grant.
+A fresh consent replaces the previous grant for that browser session. Existing
+independent grants remain manageable from the owner sessions portal. Initial
+default validity is one hour. Existing already-issued grants are not silently
+broadened or globally revoked. Only explicit registered/allowlisted OAuth
+clients are supported; arbitrary client metadata URLs remain blocked.
+Terminal execution is a broad permission, not a read-only file sandbox.
+
+## Owner approval notifications
+
+An external client never receives tasks:approve or nodes:admin. Its exact
+owner-trusted client policy remains independent of the OAuth checklist.
+The approval bridge polls the canonical Oracle API every 15 seconds and sends
+a Telegram notification to the configured owner chat, using sendMessage only.
+It does not consume bot updates, interfere with the existing Hermes poller,
+automatically approve tasks, or send raw task payloads to Telegram.
+Notifications link to the owner-authenticated approval portal. The portal shows
+the exact task payload; POST requires an authenticated owner session, CSRF,
+same-origin verification and a digest matching the current pending task.
+Reject cancels only that task. GET, link previews and repeated decisions cannot
+execute anything. Pending tasks return an approval URL when configured.
+
+## Oracle production rollout (local owner administrator)
+
+Use tested artifacts from the merged release. Preserve the existing Oracle
+service definitions, database, OAuth keys, credentials, and current issuer.
+Do not execute tests or install development dependencies on Oracle.
+Back up installed files and service environment before deployment.
+
+1. Install updated Python API/MCP source and all its changed dependencies
+   (including the execution-placement module), together with the tested
+   auth src files. Do not use the GCP install script on Oracle; the Oracle
+   service has a separate memory-limited Node path and existing dependencies.
+2. Through the local administrator token issuance CLI, create a dedicated
+   non-external service identity with **only tasks:approve**, as documented
+   by the existing Oracle installer. Store its token at
+   /etc/hermes-auth/approval-api-token, root:hermes-auth 0640; never echo it.
+   Verify its scopes locally without printing credentials.
+3. Configure /etc/hermes-auth/hermes-auth.env (root:hermes-auth 0640):
+   PAI_APPROVAL_TOKEN_FILE=/etc/hermes-auth/approval-api-token
+   PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE=/etc/hermes-auth/approval-telegram-token
+   PAI_APPROVAL_TELEGRAM_OWNER_CHAT=<verified existing owner private chat ID>
+   PAI_APPROVAL_STATE_FILE=/var/lib/hermes-auth/approval-notifications.json
+   Provision the bot credential file from the existing owner's bot settings
+   using the protected local admin workflow; do not print or commit it.
+   Restrict it root:hermes-auth 0640. Verify the exact existing owner chat,
+   never use a guessed or group chat ID. The existing Telegram poller remains
+   the sole consumer of Telegram updates.
+4. Set PAI_OWNER_APPROVAL_URL=https://relay-gcp.bchbenjamin.in/pi/auth/approvals
+   in the API service environment only after deploying the owner portal.
+   Restart the affected production services with rollback on health failure.
+5. Verify OAuth discovery and the unprivileged MCP handshake; verify the
+   approval portal loads its owner authentication form, not the API token.
+   Submit one harmless approval-required fixture from a test external client,
+   verify it generates exactly one actual Telegram notification, confirm that
+   the owner can inspect and approve or deny it from the portal, and verify
+   the resulting task status. Verify unauthorized/mismatched requests fail.
+   Do not approve previously pending work in bulk. The owner should inspect
+   and decide each old request, including task_5708bb66d3b5e5326924ea72.
+6. Verify OAuth consent through a real owner-authorized client flow, inspect
+   scopes from the issued access token and check refusal of omitted permissions.
+   Confirm grant expiry/refresh and revocation. Keep the existing client grant
+   until its owner explicitly reauthorizes or revokes it.
+
+The source change does not itself configure production credentials or deliver
+a Telegram message. The local administrator performs installation; the
+external MCP must not self-approve this rollout.
+
+### Relay routing and firewall
+
+The public Cloudflare tunnel reaches the GCP `device-access-proxy.service`
+through `/etc/device-access/nginx.conf`, not the unrelated `nginx.service`.
+That config must include `/etc/device-access/hermes-auth.locations.conf`.
+The installer now installs this snippet from the same reviewed release and
+validates the include before starting the proxy. After a config update, run
+`nginx -t -c /etc/device-access/nginx.conf` and restart only
+`device-access-proxy.service`; verify its new worker and the public route.
+
+Oracle's public-issuer listener on Tailscale TCP/18083 accepts only the GCP
+Tailscale peer `100.86.220.83/32` through firewalld. The introspection listener
+on TCP/18084 is not opened to GCP or the public relay. Preserve the old GCP
+`hermes-auth.service` until the Oracle revision, owner portal, public OAuth
+flow, and authenticated MCP tests all pass. Roll back the GCP proxy from the
+root-only `/var/backups/device-access/oauth-route-*` snapshot and restart the
+proxy if a route regression occurs.
+
+The previous HTTP 400 was not a Cloudflare challenge: Cloudflare forwarded the
+request to the GCP origin, where the old OAuth process handled the approval
+path as an expired OIDC interaction. The GCP proxy also had stale workers and
+an on-disk config without the OAuth include. A missing Oracle firewalld rule
+was a separate connectivity blocker. The install now fixes the durable route
+and narrowly permits the Oracle issuer upstream.
+
+
+## Owner maintenance requests
+
+Use the MCP operation owner_maintenance, target oracle, with exactly
+{"action":"deploy_hermes_control_plane","release":"<full reviewed Git commit SHA>"}.
+Requires deploy:execute. The separate owner portal reviews the exact release,
+even when no execution worker is online. The ordinary task runner never claims
+these requests, even after approval. An approved maintenance request has status
+owner_action_required, not completed: the owner executes the release through the
+local administrator installer. No remote raw privilege escalation or
+self-approval is introduced. The owner can cancel an approved but unperformed
+maintenance request. Ordinary approval-required worker requests still execute
+through the existing queue after the owner approves.
+
+## Bootstrap installer
+
+The reviewed release includes deployment/oracle/update-owner-controls.sh.
+Build the source archive on an authorized worker from the reviewed Git commit,
+including control-plane, personal-ai-api, pai_mcp, deployment/gcp/hermes_auth
+and deployment/oracle/update-owner-controls.sh. Write that commit SHA into a
+RELEASE file in the extracted release directory and verify the transfer hash.
+The owner runs the installer in an interactive administrator session on the
+Oracle Hermes host, supplying the extracted release directory as its argument.
+The owner must confirm the exact reviewed SHA and verified private owner chat
+ID. When `/home/opc/.hermes-pi/.env` is a regular file owned by the Hermes
+account with restrictive permissions, the installer reads its existing
+`TELEGRAM_BOT_TOKEN` directly into protected root-owned storage; otherwise it
+requests the token in a hidden local prompt. It verifies the existing bot can
+address the supplied private chat using `getChat` only; it does not start a
+second Telegram update poller.
+The script checks the existing dependency lock, keeps current service units
+and databases, takes protected backups, creates an approval-only local identity,
+validates the private Telegram chat, updates the selected files, checks live
+health and restores files on failure. No dependency installation or heavy tests
+run on Oracle. This is a bootstrap and subsequent owner-local rollout tool,
+not an executable route accessible to an OAuth application.
+Actual notifications and OAuth grants require the acceptance steps above.

@@ -71,7 +71,8 @@ http://mcp.hermes.bchbenjamin.in:18080 {
 		method GET POST DELETE
 	}
 	handle @mcp {
-		import bearer_required
+		# The MCP adapter validates bearer credentials and returns the OAuth
+		# resource_metadata challenge. Do not intercept its unauthenticated requests.
 		reverse_proxy 127.0.0.1:8765 {
 			header_up Host 127.0.0.1:8765
 			flush_interval -1

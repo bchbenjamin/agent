@@ -1,6 +1,8 @@
 node_id: oracle
 tier: primary_control_plane
-status: planned_not_provisioned
+status: production_control_plane
+execution_allowed: false
+default_worker: pi5
 os:
   type: Debian or Ubuntu Linux
   architecture: aarch64 preferred, x86_64 supported by core
