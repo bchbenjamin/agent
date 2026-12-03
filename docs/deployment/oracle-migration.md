@@ -144,6 +144,24 @@ completed. Oracle Tailscale enrollment and staging Hermes install are done.
   was restored and its service restarted, so the Pi again reports to the
   original production API. This verifies staging task execution only, not
   production cutover or a persistent Oracle heartbeat.
+- After deploying the exact-host change, a real Streamable HTTP MCP client
+  connected from the Pi to the Oracle tailnet URL: `initialize` returned 200,
+  `tools/list` returned 24 tools including `list_nodes`, and `list_nodes`
+  returned 200 without an MCP error. Unauthenticated GETs to both the Oracle
+  private endpoint and the existing public relay returned 401 with the
+  protected-resource metadata challenge. OAuth/bearer validation remains at
+  the API/MCP services; no credential values were logged or documented.
+- The Oracle MCP service restarted once for the change and is active/enabled;
+  its current restart count is zero. The API and MCP Linux accounts cannot
+  read one another's environment files. Oracle has no `pai-agent` account or
+  node-agent service yet, so node-account isolation is not claimed there.
+  Current sample: API 21 MiB, MCP 40 MiB, Hermes gateway 270 MiB resident;
+  Oracle shows about 190 MiB available RAM and 360 MiB swap in use. These are
+  point-in-time values, not capacity guarantees.
+- Full Personal AI test suite passed: 156 passed, 4 skipped, 4 upstream
+  deprecation warnings. `git diff --check` passed. The focused transport tests
+  were included. The deployed MCP module was updated from the tested commit;
+  its application-level DNS-rebinding protection remains enabled.
 - Public MCP still routes through the existing GCP relay to the Pi. Final
   database migration is blocked on owner reconciliation of 3 approval-
   required tasks. Public relay migration is separately blocked on the pending
