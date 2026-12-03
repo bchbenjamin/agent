@@ -41,8 +41,8 @@ connects outbound to this control plane. Do not register another identity.
   online Pi, and completed a public-relay `uptime` task on that node. The task
   result was retrieved through MCP.
 - Oracle and Pi SQLite `quick_check` and audit-chain verification passed.
-  Database contents diverged after the staging snapshot: Oracle has 487 task
-  rows; Pi has 491. The Pi copy contains two approval-required tasks after two
+  Database contents diverged after the staging snapshot: Oracle has 488 task
+  rows; Pi has 493. The Pi copy contains two approval-required tasks after two
   stale probes were canceled through the owner-only API. Oracle includes
   canceled staging probes and the live public uptime task. Do not
   overwrite/merge either copy until task disposition and audited state

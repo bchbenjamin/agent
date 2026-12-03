@@ -13,9 +13,9 @@ resource audience and client state as the former GCP service. No public
 introspection route exists.
 
 This is an ingress and OAuth cutover, not a completed data/agent cutover. Both
-control-plane databases remain intact and independently healthy: Pi has 491
+control-plane databases remain intact and independently healthy: Pi has 493
 task rows (2 `approval_required` after two stale staging probes were canceled
-through the owner admin API), Oracle has 487 task rows (the old staging probes
+through the owner admin API), Oracle has 488 task rows (the old staging probes
 are canceled and the public `uptime` task is recorded on Oracle). Both SQLite
 `quick_check` and audit-chain verification passed. The source DB must not be
 overwritten, copied over Oracle, or retired until the two remaining approvals
