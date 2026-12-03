@@ -1,6 +1,6 @@
 {
   "as_of": "2026-11-30",
-  "description": "Reviewed inventory, not a live health report. Availability depends on the deployed version, node and caller scopes.",
+  "description": "Reviewed inventory, not a live health report. Availability depends on the deployed version, node and caller scopes. Oracle is control-plane-only; all development and execution use eligible workers.",
   "capabilities": [
     {
       "id": "personal_ai",

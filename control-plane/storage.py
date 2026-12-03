@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from control_plane.authorization.scopes import EXTERNAL_BRAIN_FORBIDDEN_SCOPES
+from control_plane.execution_placement import is_control_plane_node, is_control_plane_node_id
 
 ZERO_HASH = "0" * 64
 
@@ -360,6 +361,10 @@ class SQLiteStore:
     def claim_next_task(self, node_id: str) -> dict[str, Any] | None:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            node = db.execute("SELECT node_id,hostname,tier,tailscale_ip FROM nodes WHERE node_id=?", (node_id,)).fetchone()
+            if is_control_plane_node_id(node_id) or (node and is_control_plane_node(dict(node))):
+                db.commit()
+                return None
             # Recover work abandoned by a crashed/rebooted node. The runner's
             # hard execution timeout is 120s; a 5-minute lease leaves margin.
             lease_cutoff = (

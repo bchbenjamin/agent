@@ -24,7 +24,7 @@ AVAILABLE_TOOLS = [
     },
     {
         "name": "submit_task",
-        "description": "Submit an authenticated node task; destructive tasks require approval.",
+        "description": "Submit an authenticated worker task; Oracle is control-plane-only; destructive tasks require approval.",
         "inputSchema": {
             "type": "object",
             "properties": {

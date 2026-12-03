@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from control_plane.audit.logger import AuditLogger
 from control_plane.storage import get_store
+from control_plane.execution_placement import is_control_plane_node, placement_info, PLACEMENT_ERROR
 
 from ..auth.middleware import require_scope
 
@@ -55,7 +56,7 @@ def _node_token(node_id: str, authorization: str | None) -> str:
 
 @router.get("/nodes")
 def list_nodes(client: dict = Depends(require_scope("nodes:read"))):
-    return {"nodes": get_store().list_nodes()}
+    return {"nodes": [{**n, **placement_info(n)} for n in get_store().list_nodes()]}
 
 
 @router.get("/nodes/{node_id}")
@@ -63,7 +64,7 @@ def get_node(node_id: str, client: dict = Depends(require_scope("nodes:read"))):
     node = get_store().get_node(node_id)
     if not node:
         raise HTTPException(404, "Node not registered")
-    return node
+    return {**node, **placement_info(node)}
 
 
 @router.delete("/nodes/{node_id}")
@@ -98,6 +99,8 @@ def register_node(
         or not secrets.compare_digest(expected, x_node_enrollment_token)
     ):
         raise HTTPException(401, "Invalid node enrollment credential")
+    if is_control_plane_node(body.model_dump()):
+        raise HTTPException(403, PLACEMENT_ERROR)
     store = get_store()
     node_token = "pai_node_" + secrets.token_urlsafe(40)
     store.register_node(body.model_dump(), node_token=node_token)
@@ -135,6 +138,8 @@ def node_heartbeat(
 @router.post("/nodes/{node_id}/tasks/next")
 def claim_node_task(node_id: str, authorization: str | None = Header(default=None)):
     _node_token(node_id, authorization)
+    if is_control_plane_node(get_store().get_node(node_id)):
+        raise HTTPException(403, PLACEMENT_ERROR)
     task = get_store().claim_next_task(node_id)
     return {"task": task}
 

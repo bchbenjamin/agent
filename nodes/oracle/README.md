@@ -47,8 +47,8 @@ connects outbound to this control plane. Do not register another identity.
   production tasks. Do not overwrite/merge either copy until task disposition
   and audited state reconciliation are complete.
 - Oracle has about 945 MiB usable RAM, 1.5 GiB swap, and under 600 MiB
-  available in the latest measurement. Avoid running full test/build workloads
-  on the VM; use the Pi/CI and monitor swap.
+  available in the latest measurement. Never run development, tests or builds
+  on this VM. Use the Pi/CI; see [execution placement](../../docs/deployment/execution-placement.md).
 
 ## Migration and rollback
 

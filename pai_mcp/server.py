@@ -17,6 +17,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from pai_mcp.instructions import BRAIN_INSTRUCTIONS
+from control_plane.execution_placement import is_control_plane_node_id, PLACEMENT_ERROR, PLACEMENT_POLICY
 from pai_mcp.integrations import available_integrations, call_readonly
 from pai_mcp.integrations import call_box_probe
 from pai_mcp.hermes_sessions import list_native_conversations as _list_native_conversations
@@ -168,10 +169,13 @@ def submit_task(
     Timeout is seconds (1–120). Use exact operation names; terminal:execute
     is a scope, not an operation. Poll get_task(task_id) after acceptance.
     High-impact tasks retain independent owner approval.
-    Existing authorized SSH hosts can be reached with exec argv; remote hosts
-    do not need separate node registration just to use SSH.
+    Oracle Hermes is control-plane-only. Use enrolled workers for development,
+    builds, tests and ordinary work. Never use SSH as a fallback to Oracle.
+    Production maintenance is a separate owner-admin operation.
     """
     _validate_task_payload(operation, payload)
+    if is_control_plane_node_id(node_id):
+        raise PermissionError(PLACEMENT_ERROR)
     return _api(
         "POST",
         "/v1/tasks",
@@ -409,7 +413,7 @@ def query_context(query: str, limit: int = 10) -> dict[str, Any]:
 def client_capabilities() -> dict[str, Any]:
     """Inspect your authenticated identity and scopes. Discover available nodes separately."""
     identity = _api("GET", "/v1/auth/me")
-    return {**identity, "owner_policy": "Read current owner SOUL via read_owner_soul and poll get_task at the start of each relevant task; current user intent and system/authorization rules take precedence.", "addon_discovery": "Call discover_addons(query) for applicable scoped integrations and skills; then use its exact tool routes."}
+    return {**identity, "execution_placement": PLACEMENT_POLICY, "owner_policy": "Read current owner SOUL via read_owner_soul and poll get_task at the start of each relevant task; current user intent and system/authorization rules take precedence.", "addon_discovery": "Call discover_addons(query) for applicable scoped integrations and skills; then use its exact tool routes."}
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))

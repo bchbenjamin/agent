@@ -13,6 +13,7 @@ from control_plane.authorization.scopes import (
     is_trusted_execution_client,
 )
 from control_plane.storage import get_store
+from control_plane.execution_placement import is_control_plane_node, is_control_plane_node_id, PLACEMENT_ERROR
 
 from ..auth.middleware import get_current_client, require_scope
 
@@ -54,7 +55,11 @@ def submit_task(
     required = _required_scope(body.operation, body.required_scope)
     if not ScopeValidator.has_scope(client["scopes"], required):
         raise HTTPException(403, f"Operation requires {required}")
+    if is_control_plane_node_id(body.target_node):
+        raise HTTPException(403, PLACEMENT_ERROR)
     node = get_store().get_node(body.target_node)
+    if is_control_plane_node(node):
+        raise HTTPException(403, PLACEMENT_ERROR)
     if not node:
         raise HTTPException(404, f"Target node '{body.target_node}' is not registered")
     task_id = "task_" + secrets.token_hex(12)
