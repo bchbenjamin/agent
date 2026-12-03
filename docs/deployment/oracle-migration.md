@@ -2,18 +2,80 @@
 
 ## Scope and decision
 
-Oracle will host Layer 2 (Personal AI control plane, shared context, MCP and
-eventually the canonical Hermes runtime). The independent inference Gateway
-at ai.bchbenjamin.in is not migrated or granted device access. Oracle is not
-yet provisioned; no quota, shape availability, pricing or free eligibility is
-assumed. Prefer a supported ARM64 Debian/Ubuntu image if available; x86_64
-also works for the Python core. Select a persistent boot/data volume with
-room for the databases and encrypted backups. This does not require a Pi SSD,
-Raspberry Pi kernel, graphical session or user UID 1000.
+Oracle hosts the intended Layer 2 (Personal AI control plane, shared context,
+MCP and canonical Hermes runtime). The independent inference Gateway at
+ai.bchbenjamin.in is not migrated or granted device access. The existing
+Hermes VM is Oracle Linux 10.2 on x86-64; use only the existing instance and
+disk. Do not infer free-tier eligibility or provision more cloud resources.
+This deployment does not require a Pi SSD, Raspberry Pi kernel, graphical
+session or user UID 1000.
+
+## Live migration journal — 2026-12-03
+
+### Source verified
+
+- Raspberry Pi 5, Debian 13, ARM64; active root on the microSD. `/mnt/pi_data`
+  is not mounted and Personal AI no longer depends on the external SSD.
+- Canonical Hermes runtime: `/home/bchbenjamin/.hermes-pi`; Hermes Agent
+  v0.23.3 at source commit `caafe5389a`. Runtime size is about 750 MiB. Its
+  native SQLite state passed `quick_check` and contains 37 sessions and 552
+  messages. Runtime transfer must preserve configuration, secrets, memory,
+  conversations and skills but must not copy ARM64 virtual environments or
+  executables.
+- Personal AI production database:
+  `/var/lib/pai-api/control-plane.sqlite3` (about 3.2 MiB). An online SQLite
+  staging snapshot is stored root-only at
+  `/var/backups/oracle-migration/control-plane-stage.sqlite3`. Integrity and
+  audit-chain checks passed. Snapshot inventory: 5 clients, 5 token hashes,
+  one registered Pi node, 472 tasks, 22 context documents and 964 audit
+  events; task states: 412 completed, 57 failed and 3 approval-required. The
+  node result spool was empty. This is not the final quiescent cutover copy.
+- Personal AI API, MCP and node services remain active on the Pi. Hermes
+  Telegram polling remains on the Pi. No production endpoint or client has
+  been switched.
+
+### Destination verified
+
+- Oracle instance `hermes-agent`, host `hermes-network-vnic`, private IP
+  `10.0.1.42`, Oracle Linux Server 10.2, x86-64; about 1 GiB provisioned RAM,
+  30 GB boot disk, SSH through `oci-beeper`, and passwordless sudo verified.
+- Both Oracle VMs had `crashkernel=1G-64G:448M,64G-:512M` and only about 498
+  MiB usable. Kdump was active, with no vmcore test recorded. Root-only boot
+  configuration backups were made under `/var/backups/boot-memory-*` on each
+  VM. Kdump was disabled, the reservation was removed from BLS entries and
+  persistent defaults, and each VM was rebooted separately. SSH recovered on
+  both. Hermes now has 945 MiB (`MemTotal` 968,564 KiB), no crash reservation
+  and 498 MiB swap. Verify Beeper CLI health after its reboot before calling
+  its maintenance complete.
+- Tailscale 1.106.3 is installed and enabled on Hermes, but it is not yet
+  enrolled. Do not reuse the Pi's machine identity. The pending owner device
+  authorization URL is displayed in the active deployment session. No Serve
+  or Funnel configuration is enabled.
+- `deployment/oracle/install-core.sh` now supports Debian-family `apt` and
+  Oracle Linux-family `dnf`. It has not yet run on Oracle; the VM still has no
+  Personal AI or Hermes services.
+
+### Cutover still pending
+
+1. Complete Tailscale device authorization and verify Oracle-to-Pi and
+   Oracle-to-GCP private connectivity.
+2. Restore the verified database snapshot on Oracle and verify all clients,
+   scopes, OAuth introspection and MCP tools before changing the public relay.
+3. Install the same Hermes release for x86-64; restore consistent runtime
+   state without copying ARM binaries. Keep Oracle Telegram polling disabled
+   until the Pi poller is stopped, then run exactly one poller.
+4. Move the Pi node and public GCP relay only after private connectivity and
+   authenticated task execution work. Pi remains the execution node; desktop
+   and Wayland control stay local.
+5. Take final quiescent backups and test rollback before retiring source
+   services. The original Pi remains intact for rollback.
+
+No final snapshot, Oracle Hermes install, public MCP switch, Tailscale
+enrollment, or Telegram ownership transfer has completed.
 
 | Component | Now | Target |
 |---|---|---|
-| Personal AI API/SQLite | Pi microSD (`/var/lib/pai-api`) | Oracle persistent volume, single writer |
+| Personal AI API/SQLite | Pi microSD (`/var/lib/pai-api`) | Oracle boot volume, single writer after cutover |
 | External MCP | Pi, Render relay | Oracle direct HTTPS ingress; Pi bridge retained for local integrations until federation is tested |
 | Hermes native runtime | Pi, ~/.hermes-pi | Oracle after a separate quiesced state migration |
 | Telegram | Pi Hermes polling | Exactly one canonical Hermes poller, eventually Oracle |

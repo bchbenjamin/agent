@@ -24,8 +24,19 @@ if [[ -n "$restore" ]]; then
     python3 "$REPO/deployment/backup/control-plane-snapshot.py" verify "$restore" --quiescent
 fi
 phase=packages
-apt-get update
-apt-get install -y python3 python3-venv curl git
+# Oracle Cloud images may be Oracle Linux, not Debian/Ubuntu. Keep one
+# reviewed restore path for both supported families instead of attempting to
+# run apt on an OL image. The cloud VM's Python is installed by the OS; the
+# application still runs in its own virtual environment.
+if command -v apt-get >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y python3 python3-venv curl git
+elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y python3 python3-pip curl git
+else
+    echo "Unsupported package manager; install Python 3, venv/pip, curl and git first." >&2
+    exit 2
+fi
 phase=source
 install -d -m 0755 "$INSTALL"
 # Code and Python dependencies must be readable by the isolated service accounts.

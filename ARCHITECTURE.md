@@ -26,7 +26,7 @@ Layer 2 — Personal AI:
 
 ## 3. Control plane and MCP
 
-The FastAPI service runs as pai-api and authenticates clients, checks scopes, creates tasks, manages approvals, records audit events and exposes indexed context. SQLite is stored on the SSD and owned by pai-api; the pai-mcp and pai-agent accounts cannot read it. The separate indexer client reads approved user files and submits documents with a context:write-only token.
+The FastAPI service runs as pai-api and authenticates clients, checks scopes, creates tasks, manages approvals, records audit events and exposes indexed context. On the Raspberry Pi, SQLite is at `/var/lib/pai-api/control-plane.sqlite3` on the microSD root filesystem; the external SSD is optional and not required. After Oracle cutover, Oracle's boot volume is the single-writer database location. The pai-mcp and pai-agent accounts cannot read the database file. The separate indexer client reads approved user files and submits documents with a context:write-only token.
 
 The MCP server uses the official Python MCP SDK. It is a protocol adapter only:
 - Each HTTP MCP request must carry an API-issued Bearer token.
@@ -48,6 +48,6 @@ Each managed node runs a dedicated unprivileged pai-agent daemon.
 
 ## 5. Pi 5 placement
 
-The Raspberry Pi 5 hosts the Personal AI API/control plane, MCP adapter, pai-agent daemon, Hermes runtime and Beeper Desktop. Beeper's OAuth MCP endpoint remains bound to 127.0.0.1:23373. Hermes Computer Use remains local to the Pi's Wayland desktop. The 256 GB OSC SSD is data-only at /mnt/pi_data; the 64 GB microSD remains the permanent boot device.
+The Raspberry Pi 5 currently hosts the Personal AI API/control plane, MCP adapter, pai-agent daemon, Hermes runtime and Beeper Desktop. Beeper's OAuth MCP endpoint remains bound to 127.0.0.1:23373. Hermes Computer Use remains local to the Pi's Wayland desktop. The 64 GB microSD is the active root and control-plane storage; the external 256 GB SSD is optional bulk storage and secondary backup only.
 
-Hermes uses the Simular Box as an auxiliary execution and browser environment through authenticated HTTPS MCP. This connection originates from Hermes and does not require Box-to-Pi SSH. Oracle is the planned primary Layer 2 host; a quiescent database migration preserves existing scoped client/node token hashes. Pi execution and Beeper/Wayland remain on the Pi through authenticated private transport. Redmi is a dedicated native Termux inference node, not a personal-context worker. See docs/deployment/oracle-migration.md for staged migration, limitations and rollback.
+Hermes uses the Simular Box as an auxiliary execution and browser environment through authenticated HTTPS MCP. This connection originates from Hermes and does not require Box-to-Pi SSH. The existing Oracle Linux 10 VM is the migration target for primary Layer 2 orchestration; until the staged migration and cutover are verified, the Pi remains production. Pi execution and Beeper/Wayland remain on their current hosts through authenticated private transport. Redmi is a dedicated native Termux inference node, not a personal-context worker. See docs/deployment/oracle-migration.md for migration state, limitations and rollback.
