@@ -116,6 +116,8 @@ def submit_task(
     Timeout is seconds (1–120). Use exact operation names; terminal:execute
     is a scope, not an operation. Poll get_task(task_id) after acceptance.
     High-impact tasks retain independent owner approval.
+    Existing authorized SSH hosts can be reached with exec argv; remote hosts
+    do not need separate node registration just to use SSH.
     """
     _validate_task_payload(operation, payload)
     return _api(

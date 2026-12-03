@@ -76,3 +76,9 @@ def test_high_impact_actions_and_root_service_changes_keep_approval():
     assert ScopeValidator.trusted_execution_requires_approval(
         "service_restart", {"service": "personal-ai-api.service"}
     )
+
+
+def test_owner_trusted_ssh_probe_does_not_require_approval():
+    from control_plane.authorization.scopes import ScopeValidator
+    for host in ("oci-beeper", "oci-hermes"):
+        assert not ScopeValidator.trusted_execution_requires_approval("exec", {"argv": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, "hostname"]})

@@ -1,0 +1,5 @@
+# Owner-authorized SSH through Hermes
+
+Use submit_task with node_id pi5, operation exec, payload argv ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "oci-beeper", "hostname"], timeout 20. Poll get_task. Repeat for oci-hermes when needed. The existing SSH aliases were verified on 2026-12-02 UTC: both commands were queued without additional approval for the current owner-authorized client, completed with exit 0, and returned hermes-vcn and hermes-network-vnic respectively. This proves SSH reachability, not universal client authorization or deployment success. SSH reachability does not depend on the remote node being enrolled. Node provisioning remains separately owner-authorized. Tool-side denials and approval-required states must be respected, not circumvented. No authorization policy or SSH key was changed in this update.
+
+Deployment: use the reviewed administrator-local deployment/install/upgrade-mcp-capabilities.sh, which backs up and restarts the MCP service and checks its unauthorized challenge. Verify the installed instructions and a fresh authenticated SSH probe. Do not claim a production deployment from a Git commit alone.

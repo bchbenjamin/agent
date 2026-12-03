@@ -24,6 +24,15 @@ payload={"command":"pwd; ls","timeout":30}. Supported operations are exec, shell
 service_status, service_restart. terminal:execute is a permission scope, never
 an operation. Service operations take payload={"service":"example.service"}.
 Timeout is an integer from 1 to 120 seconds. Use list_nodes for actual node IDs.
+An already configured, owner-authorized SSH host is not required to be a
+registered Hermes node. From pi5 use exec with argv such as ["ssh", "-o",
+"BatchMode=yes", "-o", "ConnectTimeout=8", "oci-beeper", "hostname"].
+The existing oci-hermes alias uses the configured jump host. Probe a harmless
+command first, poll its task result, and report the actual SSH exit code and
+stderr. Do not conflate node enrollment, SSH reachability, a missing scope,
+owner approval, or a client-side tool refusal. Do not bypass a real denial.
+Do not ask for enrollment solely to reach an already authorized SSH host.
+
 Check the input shape after HTTP 400; do not assume connectivity or permission
 failure. Submit tasks once and poll get_task using the returned task ID. Do not repeat
 ambiguous or completed mutations; distinguish queued, approval_required,
