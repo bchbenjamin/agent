@@ -18,6 +18,17 @@ def test_oracle_routes_use_verified_private_serve_tls():
     assert "proxy_request_buffering off;" in config
 
 
+def test_gcp_proxy_includes_oracle_oauth_routes():
+    config = NGINX.read_text()
+    snippet = (ROOT / "deployment/gcp/hermes_auth/nginx-oauth.locations.conf").read_text()
+    installer = INSTALLER.read_text()
+    assert config.count("include /etc/device-access/hermes-auth.locations.conf;") == 1
+    assert "proxy_pass http://100.124.153.66:18083;" in snippet
+    assert "location = /pi/token/introspection { return 404; }" in snippet
+    assert 'AUTH_SNIPPET="$SCRIPT_DIR/../hermes_auth/nginx-oauth.locations.conf"' in installer
+    assert 'install -o root -g device-access -m 0640 "$AUTH_SNIPPET" /etc/device-access/hermes-auth.locations.conf' in installer
+
+
 def test_device_relay_preserves_security_and_session_headers():
     config = NGINX.read_text()
     for header in (
@@ -36,14 +47,14 @@ def test_device_relay_preserves_security_and_session_headers():
     assert "location / {\n            return 404;" in config
 
 
-def test_gcp_installer_validates_serve_endpoint_and_preserves_oauth_include():
+def test_gcp_installer_validates_serve_endpoint_and_installs_oauth_include():
     installer = INSTALLER.read_text()
     assert 'HERMES_SERVE_IP="${HERMES_SERVE_IP:-100.124.153.66}"' in installer
     assert 'HERMES_SERVE_DNS_NAME="${HERMES_SERVE_DNS_NAME:-hermes-agent.tail7fd6e5.ts.net}"' in installer
     assert 'ip_network("100.64.0.0/10")' in installer
     assert r'\.ts\.net' in installer
     assert "nginx.conf.pre-install." in installer
-    assert "KEEP_HERMES_AUTH_ROUTES" in installer
+    assert "KEEP_HERMES_AUTH_ROUTES" not in installer
     assert "include /etc/device-access/hermes-auth.locations.conf;" in installer
 
 

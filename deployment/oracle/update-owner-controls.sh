@@ -63,14 +63,63 @@ PY
 if [[ -f "$botfile" ]]; then
  [[ ! -L "$botfile" && $(stat -c %u "$botfile") == 0 ]] || exit 1
 else
- read -r -s -p 'Existing Hermes Telegram bot token (hidden): ' bot_token
- printf '\n'
+ # Reuse the already-authenticated Hermes bot configuration without printing
+ # or copying its token through terminal output. Only root reads this 0600 file.
+ bot_token=$(python3 - /home/opc/.hermes-pi/.env <<'PY'
+import pathlib,re,shlex,stat,sys
+p=pathlib.Path(sys.argv[1])
+try:
+    st=p.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=1000 or stat.S_IMODE(st.st_mode)&0o077:
+        raise ValueError()
+    found=[]
+    for line in p.read_text().splitlines():
+        key,sep,value=line.partition('=')
+        if sep and key.strip()=='TELEGRAM_BOT_TOKEN':
+            value=value.strip()
+            if value.startswith(('"',"'")):
+                parsed=shlex.split(value,comments=False,posix=True)
+                if len(parsed)!=1: raise ValueError()
+                value=parsed[0]
+            found.append(value)
+    if len(found)!=1 or not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+',found[0]):
+        raise ValueError()
+    print(found[0])
+except Exception:
+    raise SystemExit(1)
+PY
+  ) || bot_token=''
+ if [[ ! "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
+  read -r -s -p 'Existing Hermes Telegram bot token (hidden): ' bot_token
+  printf '\n'
+ fi
  [[ "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo 'Invalid token format.' >&2; exit 1; }
 fi
 read -r -p 'Your verified private Telegram chat ID (positive numeric ID): ' chat
 [[ "$chat" =~ ^[1-9][0-9]{0,19}$ ]] || { echo 'A private owner chat ID is required.' >&2; exit 1; }
 backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
 chmod 700 "$backup"
+# tailscale0 has no explicit firewalld zone on current Oracle Linux hosts, so
+# packets fall through the default public zone. Permit only the GCP Tailscale
+# peer to reach the public-issuer upstream port. Introspection (18084) remains
+# private to the Oracle resource server and is deliberately not opened here.
+firewall-cmd --state >/dev/null
+fw_zone=$(firewall-cmd --get-zone-of-interface=tailscale0 2>/dev/null || true)
+if [[ ! "$fw_zone" =~ ^[A-Za-z0-9_-]+$ ]]; then fw_zone=$(firewall-cmd --get-default-zone); fi
+[[ "$fw_zone" =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'Could not determine the active firewalld zone for Tailscale.' >&2; exit 1; }
+fw_rule='rule family="ipv4" source address="100.86.220.83/32" port port="18083" protocol="tcp" accept'
+firewall-cmd --list-all-zones > "$backup/firewall-before.txt"
+chmod 0600 "$backup/firewall-before.txt"
+if [[ -f "/etc/firewalld/zones/$fw_zone.xml" ]]; then
+ cp -a "/etc/firewalld/zones/$fw_zone.xml" "$backup/firewalld-zone-before.xml"
+fi
+if ! firewall-cmd --permanent --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; then
+ firewall-cmd --permanent --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
+fi
+if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; then
+ firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
+fi
+echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
 paths=("$authenv" "$apienv" "$approvalfile" "$botfile")
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done

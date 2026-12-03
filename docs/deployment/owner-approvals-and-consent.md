@@ -71,6 +71,31 @@ The source change does not itself configure production credentials or deliver
 a Telegram message. The local administrator performs installation; the
 external MCP must not self-approve this rollout.
 
+### Relay routing and firewall
+
+The public Cloudflare tunnel reaches the GCP `device-access-proxy.service`
+through `/etc/device-access/nginx.conf`, not the unrelated `nginx.service`.
+That config must include `/etc/device-access/hermes-auth.locations.conf`.
+The installer now installs this snippet from the same reviewed release and
+validates the include before starting the proxy. After a config update, run
+`nginx -t -c /etc/device-access/nginx.conf` and restart only
+`device-access-proxy.service`; verify its new worker and the public route.
+
+Oracle's public-issuer listener on Tailscale TCP/18083 accepts only the GCP
+Tailscale peer `100.86.220.83/32` through firewalld. The introspection listener
+on TCP/18084 is not opened to GCP or the public relay. Preserve the old GCP
+`hermes-auth.service` until the Oracle revision, owner portal, public OAuth
+flow, and authenticated MCP tests all pass. Roll back the GCP proxy from the
+root-only `/var/backups/device-access/oauth-route-*` snapshot and restart the
+proxy if a route regression occurs.
+
+The previous HTTP 400 was not a Cloudflare challenge: Cloudflare forwarded the
+request to the GCP origin, where the old OAuth process handled the approval
+path as an expired OIDC interaction. The GCP proxy also had stale workers and
+an on-disk config without the OAuth include. A missing Oracle firewalld rule
+was a separate connectivity blocker. The install now fixes the durable route
+and narrowly permits the Oracle issuer upstream.
+
 
 ## Owner maintenance requests
 
@@ -94,8 +119,13 @@ and deployment/oracle/update-owner-controls.sh. Write that commit SHA into a
 RELEASE file in the extracted release directory and verify the transfer hash.
 The owner runs the installer in an interactive administrator session on the
 Oracle Hermes host, supplying the extracted release directory as its argument.
-The owner must confirm the exact reviewed SHA and provide the existing Hermes
-Telegram bot credential privately if needed and the verified private owner chat ID.
+The owner must confirm the exact reviewed SHA and verified private owner chat
+ID. When `/home/opc/.hermes-pi/.env` is a regular file owned by the Hermes
+account with restrictive permissions, the installer reads its existing
+`TELEGRAM_BOT_TOKEN` directly into protected root-owned storage; otherwise it
+requests the token in a hidden local prompt. It verifies the existing bot can
+address the supplied private chat using `getChat` only; it does not start a
+second Telegram update poller.
 The script checks the existing dependency lock, keeps current service units
 and databases, takes protected backups, creates an approval-only local identity,
 validates the private Telegram chat, updates the selected files, checks live

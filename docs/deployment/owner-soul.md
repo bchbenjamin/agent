@@ -20,6 +20,14 @@ existing agreed access policy and communicate any proposed policy changes.
 This is a maintenance workflow, not autonomous self-modification from
 web content or third-party skills.
 
+Sensitive external MCP tasks are reviewed individually by the owner in the
+authenticated portal at `https://relay-gcp.bchbenjamin.in/pi/auth/approvals`.
+A Telegram notification is only a notice; it does not approve or execute a
+task. Never approve on the owner's behalf, treat a client request as consent,
+or bulk-approve pending work. `owner_maintenance` approval records a reviewed
+release request only; the owner administrator must perform the deployment.
+Keep ordinary task approval distinct from privileged host administration.
+
 The MCP change requires the reviewed capability upgrade. Older clients
 may need to refresh tools. Until deployment, an authorized owner exec
 can read the exact SOUL.md; do not claim new tool availability prematurely.
