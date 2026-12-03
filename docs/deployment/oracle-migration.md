@@ -35,10 +35,13 @@ window.
 The official Beeper Server stable 4.3.366 and nightly 4.3.388 x86-64 Linux
 executables both return `execve` errno `ENOEXEC` on the matching Oracle Linux
 10.2 x86-64 host, despite resolved dynamic libraries and executable
-permissions. The Pi's working Beeper Desktop/MCP account remains intact; do
-not retire it. Oracle Beeper account authentication and read operations are
+permissions. Oracle Beeper account authentication and read operations are
 blocked until the upstream executable is corrected or Beeper supplies a
-supported headless runtime.
+supported headless runtime. On Pi, application data has been preserved, but
+`beeper.service` is failed with `203/EXEC`; its base unit names the obsolete
+4.3.340 AppImage path. The separate `beeper-profile-hermes-test.service` is
+active on loopback port 23374. Do not mistake that test profile for the
+owner's authenticated account, and do not retire or overwrite either profile.
 
 The `oci-beeper` instance principal can list regions, but its current policy
 does not authorize Compute instance listing or Limits value listing (OCI
