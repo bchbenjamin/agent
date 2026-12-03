@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fresh dedicated Debian/Ubuntu VM only; never run on the existing Pi.
+# Fresh dedicated cloud VM only; never run on the existing Pi.
 set -Eeuo pipefail
 umask 077
 phase=preflight
@@ -18,7 +18,32 @@ REPO_OWNER="$(stat -c %U "$REPO")"
 INSTALL=/opt/personal-ai
 CONF=/etc/personal-ai
 DB=/var/lib/pai-api/control-plane.sqlite3
-[[ ! -e "$INSTALL" && ! -L "$INSTALL" && ! -e "$CONF" && ! -L "$CONF" && ! -e "$DB" ]] || { echo "Existing or partial installation detected; do not overwrite it." >&2; exit 2; }
+resume_staging=false
+if [[ "$staging" == true && -d "$INSTALL" && -d "$CONF" && ! -e "$DB" && ! -L "$DB" ]]; then
+    # Resume only the exact partial staging state produced after source/venv
+    # installation. Never treat arbitrary existing files as a resumable setup.
+    [[ -x "$INSTALL/.venv/bin/python" && -f "$INSTALL/personal_ai_api/server/app.py" &&
+       -f "$INSTALL/pai_mcp/server.py" && -z "$(find "$CONF" -mindepth 1 -print -quit)" &&
+       ! -e /etc/systemd/system/personal-ai-api.service &&
+       ! -e /etc/systemd/system/personal-ai-mcp.service &&
+       ! -e "$DB-wal" && ! -e "$DB-shm" ]] || {
+        echo "Existing staging paths do not match the safe resume state." >&2; exit 2;
+    }
+    for rel in personal_ai_api/server/app.py pai_mcp/server.py requirements.txt; do
+        cmp -s "$REPO/$rel" "$INSTALL/$rel" || {
+            echo "Installed staging source differs at $rel; inspect manually." >&2; exit 2;
+        }
+    done
+    for account in pai-api pai-mcp; do id "$account" >/dev/null 2>&1 || {
+        echo "Staging account $account is missing; inspect manually." >&2; exit 2;
+    }; done
+    resume_staging=true
+fi
+if [[ "$resume_staging" != true ]]; then
+    [[ ! -e "$INSTALL" && ! -L "$INSTALL" && ! -e "$CONF" && ! -L "$CONF" && ! -e "$DB" ]] || {
+        echo "Existing or partial installation detected; do not overwrite it." >&2; exit 2;
+    }
+fi
 if mountpoint -q /mnt/pi_data; then
     echo "Pi data mount detected; use the existing Pi runbook, not the cloud installer." >&2; exit 2
 fi
@@ -38,6 +63,7 @@ if [[ -n "$restore" ]]; then
         python3 "$REPO/deployment/backup/control-plane-snapshot.py" verify "$restore" --quiescent
     fi
 fi
+if [[ "$resume_staging" != true ]]; then
 phase=packages
 # Oracle Cloud images may be Oracle Linux, not Debian/Ubuntu. Keep one
 # reviewed restore path for both supported families instead of attempting to
@@ -70,11 +96,18 @@ for account in pai-api pai-mcp; do
     install -d -o "$account" -g "$account" -m 0700 "/var/lib/$account"
 done
 install -d -m 0755 "$CONF"
+else
+    echo "Resuming the verified incomplete staging install."
+fi
 phase=state
 runuser -u pai-api -- test -x "$INSTALL/.venv/bin/python"
 runuser -u pai-mcp -- test -r "$INSTALL/pai_mcp/server.py"
 if [[ -n "$restore" ]]; then
-    python3 "$INSTALL/deployment/backup/control-plane-snapshot.py" snapshot "$restore" "$DB" --quiescent
+    if [[ "$staging" == true ]]; then
+        python3 "$INSTALL/deployment/backup/control-plane-snapshot.py" snapshot "$restore" "$DB"
+    else
+        python3 "$INSTALL/deployment/backup/control-plane-snapshot.py" snapshot "$restore" "$DB" --quiescent
+    fi
     chown pai-api:pai-api "$DB"
 fi
 # Generate a separate local administrator on the destination, without printing keys.
