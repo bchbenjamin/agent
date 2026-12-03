@@ -14,6 +14,7 @@ if [[ $# -ne 0 ]]; then
     restore="$(realpath "$2")"
 fi
 REPO="$(git -C "$(dirname "${BASH_SOURCE[0]}")/../.." rev-parse --show-toplevel)"
+REPO_OWNER="$(stat -c %U "$REPO")"
 INSTALL=/opt/personal-ai
 CONF=/etc/personal-ai
 DB=/var/lib/pai-api/control-plane.sqlite3
@@ -21,7 +22,12 @@ DB=/var/lib/pai-api/control-plane.sqlite3
 if mountpoint -q /mnt/pi_data; then
     echo "Pi data mount detected; use the existing Pi runbook, not the cloud installer." >&2; exit 2
 fi
-[[ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]] || { echo "Use a clean reviewed checkout." >&2; exit 2; }
+if [[ "$EUID" -eq 0 && "$REPO_OWNER" != root ]]; then
+    repo_status="$(runuser -u "$REPO_OWNER" -- git -C "$REPO" status --porcelain --untracked-files=no)"
+else
+    repo_status="$(git -C "$REPO" status --porcelain --untracked-files=no)"
+fi
+[[ -z "$repo_status" ]] || { echo "Use a clean reviewed checkout." >&2; exit 2; }
 if [[ -n "$restore" ]]; then
     if [[ "$staging" == true ]]; then
         # A staging clone may intentionally preserve unresolved approvals and

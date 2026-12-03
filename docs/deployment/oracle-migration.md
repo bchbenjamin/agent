@@ -59,14 +59,15 @@ session or user UID 1000.
   process or package was found in the post-reboot inventory; its existing
   headless integration must be located/verified before cutover.
 - `deployment/oracle/install-core.sh` supports Debian-family `apt` and Oracle
-  Linux-family `dnf`. Oracle Git 2.52 is installed and a clean checkout of the
-  current `auth-centralization` branch is staged. A normal restore safely
-  rejected the source snapshot because it contains 3 approval-required tasks;
-  no Personal AI services have yet been installed on Oracle. A separately
-  gated `--restore-staging` mode is being added so the snapshot can be tested
-  loopback-only without a node agent or public ingress. Final production
-  migration still requires owner reconciliation of those tasks and a
-  quiescent final snapshot.
+  Linux-family `dnf`, and its sudo path checks Git cleanliness as the
+  checkout owner so it does not take ownership of `.git/index`. Oracle Git
+  2.52 is installed and a clean checkout of the current
+  `auth-centralization` branch is staged. A normal restore safely rejected
+  the source snapshot because it contains 3 approval-required tasks; no
+  Personal AI services have yet been installed on Oracle. The `--restore-
+  staging` mode preserves unresolved tasks for loopback-only testing without
+  a node agent or public ingress. Final production migration still requires
+  owner reconciliation and a quiescent final snapshot.
 
 ### Cutover still pending
 
