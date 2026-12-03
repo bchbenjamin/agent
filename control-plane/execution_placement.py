@@ -40,6 +40,12 @@ PLACEMENT_POLICY = {
     "control_plane_only": "Oracle Hermes (hermes-network-vnic)",
     "default_worker": "pi5",
     "development": "Use pi5 or another enrolled worker; use Codespaces for heavy builds if authorized.",
-    "offline_behavior": "Wait for an appropriate worker or report the blocker; never fall back to Oracle.",
+    "offline_behavior": "No execution nodes are online. Do not queue new work or fall back to Oracle.",
     "maintenance": "Use the independent owner-authorized production deployment path only.",
 }
+
+
+def online_execution_nodes(nodes):
+    return [n for n in nodes if n.get("status") == "online" and not is_control_plane_node(n)]
+
+NO_WORKERS = "No execution nodes are online."

@@ -52,3 +52,9 @@ def test_plan_prevalidates_and_stops(monkeypatch):
     steps[2]["arguments"]={"x":1}
     with pytest.raises(ValueError):asyncio.run(c.plan({"window_title":"fixture","steps":steps}))
     assert not calls
+
+
+def test_crop_arguments_validated():
+    assert c.validated("screenshot",{"region_x":100,"region_y":200,"region_width":640,"region_height":400})[1]["region_width"]==640
+    with pytest.raises(ValueError):
+        c.validated("screenshot",{"region_x":-1})

@@ -48,3 +48,27 @@ def test_api_blocks_enrollment_submission_and_claim(tmp_path,monkeypatch):
         assert c.get("/v1/nodes/pi5",headers=headers).json()["execution_allowed"] is True
         assert c.post("/v1/tasks",headers=headers,json={"target_node":"pi5","operation":"exec","payload":{"argv":["hostname"]}}).status_code==202
         assert store.claim_next_task("pi5") is not None
+
+
+def test_offline_workers_fail_closed(tmp_path,monkeypatch):
+    monkeypatch.setenv("PAI_DB_PATH",str(tmp_path/"offline.sqlite3"))
+    monkeypatch.setenv("PAI_BOOTSTRAP_TOKEN","fixture-admin")
+    from control_plane.storage import get_store
+    from personal_ai_api.auth import middleware
+    from personal_ai_api.server.app import app
+    store=get_store()
+    monkeypatch.setattr(middleware.token_manager,"store",store)
+    store.register_node({"node_id":"pi5","hostname":"raspberrypi","capabilities":["terminal"]},node_token="fixture-node")
+    with store.connect() as db:
+        db.execute("UPDATE nodes SET last_seen=NULL WHERE node_id='pi5'")
+    headers={"Authorization":"Bearer fixture-admin"}
+    with TestClient(app) as c:
+        info=c.get("/v1/nodes",headers=headers).json()
+        assert info["online_execution_nodes"]==[] and info["message"]=="No execution nodes are online."
+        request={"target_node":"pi5","operation":"exec","payload":{"argv":["hostname"]}}
+        r=c.post("/v1/tasks",headers=headers,json=request)
+        assert r.status_code==409 and r.json()["detail"]=="No execution nodes are online."
+        store.register_node({"node_id":"laptop","hostname":"laptop","capabilities":["terminal"]},node_token="fixture-other")
+        assert c.get("/v1/nodes",headers=headers).json()["online_execution_nodes"]==["laptop"]
+        assert c.post("/v1/tasks",headers=headers,json=request).status_code==409
+        assert c.post("/v1/tasks",headers=headers,json={**request,"target_node":"laptop"}).status_code==202

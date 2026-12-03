@@ -17,7 +17,7 @@ ACTIONS = {
     "key": ("press_key", {"key","app_id","pid","window_title"}),
     "scroll": ("scroll", {"direction","pages","x","y","app_id","pid","window_title"}),
     "drag": ("drag", {"start_x","start_y","end_x","end_y","app_id","pid","window_title"}),
-    "screenshot": (None,set()),
+    "screenshot": (None,{"region_x","region_y","region_width","region_height"}),
     "doctor": ("doctor",set()),
 }
 ENV_KEYS = ("DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","XDG_CURRENT_DESKTOP")
@@ -27,7 +27,7 @@ def validated(action, args):
     name,allowed=ACTIONS[action]
     if set(args)-allowed:raise ValueError("Unsupported desktop arguments")
     for k,v in args.items():
-        if k in ("x","y","start_x","start_y","end_x","end_y"):
+        if k in ("x","y","start_x","start_y","end_x","end_y","region_x","region_y","region_width","region_height"):
             if type(v) is not int or not 0<=v<=16384:raise ValueError("Coordinates must be capture pixels")
         elif k in ("pid","pages","click_count"):
             if type(v) is not int or not 1<=v<=1000000:raise ValueError("Invalid numeric argument")
@@ -43,29 +43,38 @@ def validated(action, args):
     return name,args
 
 def environment():
-    import yaml
-    profile=yaml.safe_load((Path.home()/".hermes-pi/config.yaml").read_text())
-    config=profile["mcp_servers"]["computer-use-linux"]
-    # Never export other upstream config/env credentials.
+    runtime=Path(f"/run/user/{os.getuid()}")
+    # The execution node must not require the native Hermes framework or its profile.
+    if not runtime.is_dir() or runtime.stat().st_uid != os.getuid():
+        raise RuntimeError("No owner graphical runtime directory")
+    sockets=sorted(p for p in runtime.glob("wayland-*") if p.is_socket())
+    if len(sockets)!=1:
+        raise RuntimeError("Expected exactly one owner Wayland display; inspect session")
     return {**{k:v for k,v in os.environ.items() if k in ("HOME","PATH","LANG","USER","LOGNAME")},
-            **{k:str(v) for k,v in config.get("env",{}).items() if k in ENV_KEYS}}
+            "DISPLAY":":0","WAYLAND_DISPLAY":sockets[0].name,"XDG_RUNTIME_DIR":str(runtime),
+            "DBUS_SESSION_BUS_ADDRESS":f"unix:path={runtime}/bus","XDG_CURRENT_DESKTOP":"labwc:wlroots"}
 
-def screenshot(env):
+def screenshot(env,region=None):
     r=subprocess.run(["grim","-t","png","-"],env=env,capture_output=True,timeout=12,check=True)
     # Pillow is installed in Raspberry Pi OS's system Python, not our API venv.
     helper="""import sys,io,json,base64
 from PIL import Image
 im=Image.open(io.BytesIO(sys.stdin.buffer.read())).convert('RGB')
 w,h=im.size
+region=json.loads(sys.argv[1])
+x,y,rw,rh=region if region else (0,0,w,h)
+if not (0<=x<w and 0<=y<h and 0<rw<=w-x and 0<rh<=h-y):
+ raise SystemExit('Screenshot region outside capture')
+im=im.crop((x,y,x+rw,y+rh))
 for bound in (1000,800,640,480,360):
  out=im.copy();out.thumbnail((bound,bound))
  for quality in (65,45,30):
   buf=io.BytesIO();out.save(buf,format='JPEG',quality=quality,optimize=True)
   if buf.tell()<=17000:
-   print(json.dumps({'mime':'image/jpeg','base64':base64.b64encode(buf.getvalue()).decode(),'capture_width':w,'capture_height':h,'image_width':out.width,'image_height':out.height}));sys.exit(0)
+   print(json.dumps({'mime':'image/jpeg','base64':base64.b64encode(buf.getvalue()).decode(),'capture_width':w,'capture_height':h,'image_width':out.width,'image_height':out.height,'region_x':x,'region_y':y,'region_width':rw,'region_height':rh}));sys.exit(0)
 raise SystemExit('Could not fit screenshot within task result limit')
 """
-    p=subprocess.run(["/usr/bin/python3","-c",helper],input=r.stdout,capture_output=True,timeout=15,check=True)
+    p=subprocess.run(["/usr/bin/python3","-c",helper,json.dumps(region)],input=r.stdout,capture_output=True,timeout=15,check=True)
     return json.loads(p.stdout)
 
 def native_call(env, tool, args):
@@ -107,7 +116,11 @@ def native_input(action, args, env):
 async def invoke(action,args):
     name,args=validated(action,args)
     env=environment()
-    if action=="screenshot":return {"ok":True,"action":action,"image":screenshot(env)}
+    if action=="screenshot":
+        keys=("region_x","region_y","region_width","region_height")
+        if args and set(args)!=set(keys):raise ValueError("Specify all four region coordinates")
+        region=[args[k] for k in keys] if args else None
+        return {"ok":True,"action":action,"image":screenshot(env,region)}
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
     async with stdio_client(StdioServerParameters(command="/usr/local/bin/computer-use-linux",args=["mcp"],env=env)) as (r,w):

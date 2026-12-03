@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from control_plane.audit.logger import AuditLogger
 from control_plane.storage import get_store
-from control_plane.execution_placement import is_control_plane_node, placement_info, PLACEMENT_ERROR
+from control_plane.execution_placement import is_control_plane_node, placement_info, PLACEMENT_ERROR, online_execution_nodes, NO_WORKERS
 
 from ..auth.middleware import require_scope
 
@@ -56,7 +56,11 @@ def _node_token(node_id: str, authorization: str | None) -> str:
 
 @router.get("/nodes")
 def list_nodes(client: dict = Depends(require_scope("nodes:read"))):
-    return {"nodes": [{**n, **placement_info(n)} for n in get_store().list_nodes()]}
+    nodes = [{**n, **placement_info(n)} for n in get_store().list_nodes()]
+    online = online_execution_nodes(nodes)
+    return {"nodes": nodes, "online_execution_nodes": [n["node_id"] for n in online],
+            "execution_status": "ready" if online else "no_execution_nodes_online",
+            "message": None if online else NO_WORKERS}
 
 
 @router.get("/nodes/{node_id}")
