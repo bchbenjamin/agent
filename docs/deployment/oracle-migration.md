@@ -47,19 +47,32 @@ session or user UID 1000.
   both. Hermes now has 945 MiB (`MemTotal` 968,564 KiB), no crash reservation
   and 498 MiB swap. Verify Beeper CLI health after its reboot before calling
   its maintenance complete.
-- Tailscale 1.106.3 is installed and enabled on Hermes, but it is not yet
-  enrolled. Do not reuse the Pi's machine identity. The pending owner device
-  authorization URL is displayed in the active deployment session. No Serve
-  or Funnel configuration is enabled.
-- `deployment/oracle/install-core.sh` now supports Debian-family `apt` and
-  Oracle Linux-family `dnf`. It has not yet run on Oracle; the VM still has no
-  Personal AI or Hermes services.
+- Tailscale 1.106.3 is installed, enabled and enrolled as a separate device
+  (`hermes-agent`, `100.124.153.66`); the Pi retains its own identity. Oracle
+  pinged the Pi directly (13 ms). Oracle-to-GCP ping works over DERP (roughly
+  260–777 ms). An SSH attempt from GCP to Oracle triggered Tailscale SSH's
+  additional owner check and was not bypassed. No Serve or Funnel config is
+  enabled.
+- After reboot, the separate `oci-beeper` host recovered with 945 MiB RAM,
+  kdump disabled and SSH active. The OCI CLI files are under
+  `/home/opc/.local/oci-cli/bin/oci` rather than PATH. No Beeper service,
+  process or package was found in the post-reboot inventory; its existing
+  headless integration must be located/verified before cutover.
+- `deployment/oracle/install-core.sh` supports Debian-family `apt` and Oracle
+  Linux-family `dnf`. Oracle Git 2.52 is installed and a clean checkout of the
+  current `auth-centralization` branch is staged. A normal restore safely
+  rejected the source snapshot because it contains 3 approval-required tasks;
+  no Personal AI services have yet been installed on Oracle. A separately
+  gated `--restore-staging` mode is being added so the snapshot can be tested
+  loopback-only without a node agent or public ingress. Final production
+  migration still requires owner reconciliation of those tasks and a
+  quiescent final snapshot.
 
 ### Cutover still pending
 
-1. Complete Tailscale device authorization and verify Oracle-to-Pi and
-   Oracle-to-GCP private connectivity.
-2. Restore the verified database snapshot on Oracle and verify all clients,
+1. Complete the GCP Tailscale SSH owner check, then verify GCP-to-Oracle
+   private connectivity and the OAuth introspection path.
+2. Restore a staging copy on Oracle and verify all clients,
    scopes, OAuth introspection and MCP tools before changing the public relay.
 3. Install the same Hermes release for x86-64; restore consistent runtime
    state without copying ARM binaries. Keep Oracle Telegram polling disabled

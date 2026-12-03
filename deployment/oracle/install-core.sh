@@ -5,10 +5,12 @@ umask 077
 phase=preflight
 trap 'rc=$?; echo "Cloud core install failed: phase=$phase line=$LINENO exit=$rc" >&2; exit "$rc"' ERR
 [[ $EUID -eq 0 ]] || { echo "Run using sudo on the new Oracle VM." >&2; exit 2; }
-[[ $# -le 2 ]] || { echo "Usage: $0 [--restore /protected/snapshot.sqlite3]" >&2; exit 2; }
+[[ $# -le 2 ]] || { echo "Usage: $0 [--restore|--restore-staging /protected/snapshot.sqlite3]" >&2; exit 2; }
 restore=""
+staging=false
 if [[ $# -ne 0 ]]; then
-    [[ $# -eq 2 && "$1" == --restore && -f "$2" && ! -L "$2" ]] || exit 2
+    [[ $# -eq 2 && ( "$1" == --restore || "$1" == --restore-staging ) && -f "$2" && ! -L "$2" ]] || exit 2
+    [[ "$1" == --restore-staging ]] && staging=true
     restore="$(realpath "$2")"
 fi
 REPO="$(git -C "$(dirname "${BASH_SOURCE[0]}")/../.." rev-parse --show-toplevel)"
@@ -21,7 +23,14 @@ if mountpoint -q /mnt/pi_data; then
 fi
 [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]] || { echo "Use a clean reviewed checkout." >&2; exit 2; }
 if [[ -n "$restore" ]]; then
-    python3 "$REPO/deployment/backup/control-plane-snapshot.py" verify "$restore" --quiescent
+    if [[ "$staging" == true ]]; then
+        # A staging clone may intentionally preserve unresolved approvals and
+        # queued records for read-only migration validation. It remains bound
+        # to loopback and receives no node agent or production ingress.
+        python3 "$REPO/deployment/backup/control-plane-snapshot.py" verify "$restore"
+    else
+        python3 "$REPO/deployment/backup/control-plane-snapshot.py" verify "$restore" --quiescent
+    fi
 fi
 phase=packages
 # Oracle Cloud images may be Oracle Linux, not Debian/Ubuntu. Keep one
@@ -84,6 +93,9 @@ for attempt in {1..20}; do
     if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 &&
        [[ "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8765/mcp)" == 401 ]]; then
         echo "Core API and authenticated MCP ready on loopback."
+        if [[ "$staging" == true ]]; then
+            echo "STAGING RESTORE: unresolved work was preserved; do not attach a node or public ingress."
+        fi
         echo "State: $DB; admin credential: $CONF/admin-token (not displayed)."
         echo "Configure private transport and verify actual client calls before public exposure."
         exit 0
