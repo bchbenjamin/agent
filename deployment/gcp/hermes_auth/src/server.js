@@ -1,4 +1,5 @@
 import Koa from 'koa';
+import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
 import Router from '@koa/router';
 import bodyParser from 'koa-bodyparser';
 import mount from 'koa-mount';
@@ -9,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { renderInteraction, loginBody, consentBody, escapeHtml } from './interaction-ui.js';
 import { createPgAdapter, getPool, audit } from './pg-adapter.js';
 import { authenticateOwner, recordOwnerLogin, requestId, setAuthDatabaseForTests } from './owner-auth.js';
-import { filterGrantedScopes, MCP_RESOURCE, OIDC_SCOPES, PUBLIC_SCOPES, supportedClientIdDocument, supportedChatGptCimdClient } from './policy.js';
+import { filterGrantedScopes, selectedConsentScopes, MCP_RESOURCE, OIDC_SCOPES, PUBLIC_SCOPES, supportedClientIdDocument, supportedChatGptCimdClient } from './policy.js';
 
 const REQUIRED = ['OIDC_ISSUER','OIDC_RESOURCE','OIDC_COOKIE_KEY','PAI_OAUTH_INTROSPECTION_ID','PAI_OAUTH_INTROSPECTION_SECRET','HERMES_AUTH_DATABASE_URL','HERMES_OWNER_USER_ID','HERMES_OWNER_EMAIL','HERMES_PASSWORD_HASH','HERMES_TOTP_SECRET'];
 for (const key of REQUIRED) if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
@@ -51,13 +52,18 @@ const provider = new Provider(issuer, {
   subjectTypes: ['public'],
   pkce: { required: () => true },
   rotateRefreshToken: true,
-  expiresWithSession: async (ctx, source) => sessionBinding(ctx.oidc.client, source, trustedPersistentClient),
+  expiresWithSession: async (ctx, source) => {
+    const grant=source.grantId ? await provider.Grant.find(source.grantId) : undefined;
+    const denied=String(grant?.getRejectedOIDCScope?.() || '').split(' ').includes('offline_access');
+    return denied || sessionBinding(ctx.oidc.client, source, trustedPersistentClient);
+  },
   issueRefreshToken: async (_ctx, client, source) => {
     if (!client.grantTypeAllowed('refresh_token')) return false;
-    if (source.scopes.has('offline_access')) return true;
-    if (trustedPersistentClient(client) && source.grantId) return true;
     if (!source.grantId) return false;
     const grant = await provider.Grant.find(source.grantId);
+    if (!grant || String(grant.getRejectedOIDCScope?.() || '').split(' ').includes('offline_access')) return false;
+    if (source.scopes.has('offline_access')) return true;
+    if (trustedPersistentClient(client)) return true;
     return String(grant?.getOIDCScope?.() || '').split(/\s+/).includes('offline_access');
   },
   ttl: { AccessToken: ACCESS_SECONDS, AuthorizationCode: 180, IdToken: 300, RefreshToken: MAX_GRANT_SECONDS, Session: 60 * 60 * 12, Grant: MAX_GRANT_SECONDS },
@@ -176,7 +182,7 @@ router.get('/auth/interaction/:uid', async (ctx) => {
     const requested = filterGrantedScopes(details.params.scope || '');
     if (!requested) { ctx.status = 400; ctx.body = 'Unsupported scope requested'; return; }
     const client = await provider.Client.find(details.params.client_id);
-    return interactionPage(ctx,{title:'Authorize access',subtitle:'Stay in control.',body:consentBody(ctx.params.uid,client?.clientName || details.params.client_id,requested)});
+    return interactionPage(ctx,{title:'Authorize access',subtitle:'Stay in control.',body:consentBody(ctx.params.uid,client?.clientName || details.params.client_id,requested,{clientId:details.params.client_id,implicitRefresh:trustedPersistentClient(client)&&!requested.includes('offline_access')})});
   }
   ctx.status = 400; ctx.body = 'Unsupported authorization interaction';
 });
@@ -200,26 +206,43 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
   const requested = filterGrantedScopes(details.params.scope || '');
   if (!requested || !ownerId || details.session?.accountId !== ownerId) { ctx.status=403; ctx.body='Owner approval required'; return; }
   try {
-    const requestedDuration = duration(ctx.request.body?.duration || DEFAULT_GRANT_SECONDS);
+    const requestedDuration = duration(ctx.request.body?.duration || 3600);
     const clientId = details.params.client_id;
-    let grant = details.grantId ? await provider.Grant.find(details.grantId) : undefined;
-    if (grant && (grant.accountId !== ownerId || grant.clientId !== clientId)) throw new Error('Grant owner or client mismatch');
-    if (!grant) grant = new provider.Grant({ accountId: ownerId, clientId });
-    // oidc-provider also validates its global scope grant separately from the
-    // resource-specific grant. Resource scopes must therefore appear in both.
-    const oidc = requested;
-    const resourceScopes = requested.filter((scope) => PUBLIC_SCOPES.includes(scope));
-    if (oidc.length) grant.addOIDCScope(oidc.join(' '));
-    if (resourceScopes.length) grant.addResourceScope(resource, resourceScopes.join(' '));
+    const client=await provider.Client.find(clientId);
+    const {allowed,denied}=selectedConsentScopes(requested,ctx.request.body);
+    if (!allowed.some(scope=>PUBLIC_SCOPES.includes(scope))) {
+      await audit(db,'client_consent',ownerId,clientId,'denied',requestId(ctx));
+      await provider.interactionFinished(ctx.req,ctx.res,{error:'access_denied',error_description:'No application permissions selected'},{mergeWithLastSubmission:false});
+      return;
+    }
+    const implicitAllowed=trustedPersistentClient(client)&&!requested.includes('offline_access')&&ctx.request.body?.implicit_refresh==='yes';
+    if (ctx.request.body?.implicit_refresh !== undefined && !implicitAllowed) throw new Error('Invalid renewal selection');
+    const old=details.grantId ? await provider.Grant.find(details.grantId) : undefined;
+    if (old && (old.accountId !== ownerId || old.clientId !== clientId)) throw new Error('Grant owner or client mismatch');
+    // Fresh grant: a previously accepted or rejected permission must not leak
+    // into the new selection. Retire only the replaced session grant.
+    const grant = new provider.Grant({ accountId: ownerId, clientId });
+    const resourceScopes = allowed.filter(scope=>PUBLIC_SCOPES.includes(scope));
+    const resourceDenied = denied.filter(scope=>PUBLIC_SCOPES.includes(scope));
+    grant.addOIDCScope(allowed.join(' '));
+    if (resourceScopes.length) grant.addResourceScope(resource,resourceScopes.join(' '));
+    const oidcDenied=new Set(denied);
+    if (!implicitAllowed && !allowed.includes('offline_access')) oidcDenied.add('offline_access');
+    if (oidcDenied.size) grant.rejectOIDCScope([...oidcDenied].join(' '));
+    if (resourceDenied.length) grant.rejectResourceScope(resource,resourceDenied.join(' '));
     const grantId = await grant.save();
-    // Check the persisted record, not just the in-memory object. A stale or
-    // incomplete grant otherwise causes oidc-provider to prompt endlessly.
     const saved = await provider.Grant.find(grantId);
-    if (!saved || requested.some(scope=>!saved.getOIDCScope().split(/\s+/).includes(scope))
-        || resourceScopes.some(scope=>!saved.getResourceScope(resource).split(/\s+/).includes(scope))) {
-      throw new Error('Consent grant did not persist all approved scopes');
+    const effectiveOIDC=new Set((saved?.getOIDCScope()||'').split(' ').filter(Boolean));
+    const effectiveResource=new Set((saved?.getResourceScope(resource)||'').split(' ').filter(Boolean));
+    if (!saved || effectiveOIDC.size!==allowed.length || allowed.some(scope=>!effectiveOIDC.has(scope))
+        || effectiveResource.size!==resourceScopes.length || resourceScopes.some(scope=>!effectiveResource.has(scope))) {
+      throw new Error('Consent grant did not persist exactly the selected scopes');
     }
     if (!testMode && !await setGrantPolicy(db,ownerId,grantId,requestedDuration)) throw new Error('Grant policy could not be saved');
+    if (old) {
+      if (!testMode && !await setGrantPolicy(db,ownerId,old.jti,0,true)) throw new Error('Prior grant could not be retired');
+      await old.destroy();
+    }
     await audit(db,'client_consent',ownerId,clientId,'approved',requestId(ctx));
     await provider.interactionFinished(ctx.req,ctx.res,{consent:{grantId}},{mergeWithLastSubmission:true});
   } catch (error) {
@@ -286,6 +309,71 @@ router.post('/auth/sessions/logout',ctx=>{
   ctx.cookies.set(ADMIN_COOKIE,null,{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/'});
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
+// External task approvals are independent of native model/Telegram tool prompts.
+// Only the separately authenticated owner portal can resolve a task.
+const approvalTokenFile = process.env.PAI_APPROVAL_TOKEN_FILE;
+let approvalBridge = null;
+if(approvalTokenFile) try { approvalBridge = new ApprovalBridge({
+  token:(await readFile(approvalTokenFile,'utf8')).trim(),
+  botToken:process.env.PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE ? (await readFile(process.env.PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE,'utf8')).trim() : process.env.PAI_APPROVAL_TELEGRAM_BOT_TOKEN,
+  chatId:process.env.PAI_APPROVAL_TELEGRAM_OWNER_CHAT,
+  origin:new URL(issuer).origin,
+  stateFile:process.env.PAI_APPROVAL_STATE_FILE || '/var/lib/hermes-auth/approval-notifications.json',
+  ...(testMode && process.env.PAI_TEST_APPROVAL_API_BASE ? {apiBase:process.env.PAI_TEST_APPROVAL_API_BASE} : {}),
+}); } catch { console.warn(JSON.stringify({event:'approval_bridge_configuration_unavailable'})); }
+function selection(query) {
+  return validTask(query?.task) && validIntent(query?.intent)
+    ? {task:query.task,intent:query.intent} : null;
+}
+function approvalLogin(ctx, selected, error='', status=200) {
+  const hidden=selected ? '<input type="hidden" name="task" value="'+selected.task+'"><input type="hidden" name="intent" value="'+selected.intent+'">' : '';
+  const body=loginBody('approval-manager',error)
+    .replace('/pi/auth/interaction/approval-manager/login','/pi/auth/approvals/login')
+    .replace('</form>',hidden+'</form>');
+  return interactionPage(ctx,{title:'Task approvals',subtitle:'Verify your identity to review external tasks.',body,status});
+}
+router.get('/auth/approvals',async ctx=>{
+  if(!approvalBridge){ctx.status=503;ctx.body='Owner approval bridge is not configured.';return;}
+  const selected=selection(ctx.query);
+  if(!adminActive(ctx))return approvalLogin(ctx,selected);
+  let tasks;
+  try{tasks=await approvalBridge.pending();}catch{ctx.status=503;ctx.body='Approval queue unavailable.';return;}
+  if(selected) tasks=tasks.filter(t=>t.task_id===selected.task);
+  const cards=tasks.map(t=>{
+    const id=escapeHtml(t.task_id), payload=escapeHtml(JSON.stringify(t.payload,null,2));
+    const hidden='<input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="task" value="'+id+'"><input type="hidden" name="digest" value="'+taskDigest(t)+'">';
+    const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'"><button type="submit" class="'+style+'">'+label+'</button></form>';
+    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p>Review the entire payload before deciding. Approval permits this exact task to execute.</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
+  }).join('');
+  interactionPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p>'});
+});
+router.post('/auth/approvals/login',async ctx=>{
+  if(!approvalBridge){ctx.status=503;return;}
+  if(!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)){ctx.status=403;return;}
+  const selected=selection(ctx.request.body);
+  const owner=await authenticateOwner(ctx.request.body?.method,ctx.request.body?.email,ctx.request.body?.credential,requestId(ctx));
+  if(!owner)return approvalLogin(ctx,selected,'Invalid credentials or too many attempts.',401);
+  await recordOwnerLogin(owner,requestId(ctx));
+  ctx.cookies.set(ADMIN_COOKIE,String(Date.now()+600000),{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:600000});
+  ctx.redirect(selected?approvalPath(selected.task,selected.intent):'/pi/auth/approvals');ctx.status=303;
+});
+router.post('/auth/approvals/resolve',async ctx=>{
+  if(!approvalBridge){ctx.status=503;return;}
+  if(!adminActive(ctx)||!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)){ctx.status=403;return;}
+  const selected=selection(ctx.request.body);
+  if(!selected){ctx.status=400;return;}
+  let result;
+  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest);}catch{ctx.status=409;ctx.body='Task unavailable, changed, or no longer pending. Reopen the approval queue.';return;}
+  interactionPage(ctx,{title:'Decision recorded',subtitle:'Control-plane response',body:'<p>Task: '+escapeHtml(selected.task)+'</p><p>Status: '+escapeHtml(String(result.status))+'</p><p><a href="/pi/auth/approvals">Return to approvals</a></p>'});
+});
+if(approvalBridge?.botToken && approvalBridge?.chatId){
+  // A notification-state error must not take the OAuth server offline.
+  void approvalBridge.load().then(()=>{
+    const poll=()=>approvalBridge.tick().catch(()=>console.warn(JSON.stringify({event:'approval_notification_retry'})));
+    const timer=setInterval(poll,15000);timer.unref();
+    void poll();
+  }).catch(()=>console.warn(JSON.stringify({event:'approval_notification_state_unavailable'})));
+}
 metadataRouter.get('/.well-known/oauth-protected-resource/pi/mcp/mcp', (ctx) => {
   ctx.body = { resource, authorization_servers: [issuer], scopes_supported: PUBLIC_SCOPES, bearer_methods_supported: ['header'] };
 });
