@@ -343,7 +343,7 @@ router.get('/auth/approvals',async ctx=>{
     const id=escapeHtml(t.task_id), payload=escapeHtml(JSON.stringify(t.payload,null,2));
     const hidden='<input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="task" value="'+id+'"><input type="hidden" name="digest" value="'+taskDigest(t)+'">';
     const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'"><button type="submit" class="'+style+'">'+label+'</button></form>';
-    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p>Review the entire payload before deciding. Approval permits this exact task to execute.</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
+    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p>Review the entire payload before deciding. '+(t.operation==='owner_maintenance'?'Approval records permission for the local administrator to deploy the reviewed release; it does not execute a command.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
   }).join('');
   interactionPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p>'});
 });
@@ -394,7 +394,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'mobile-handoff-diagnostics-v1' }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v2' }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());

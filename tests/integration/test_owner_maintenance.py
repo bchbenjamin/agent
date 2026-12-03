@@ -1,0 +1,42 @@
+from fastapi.testclient import TestClient
+import pytest
+
+def test_owner_maintenance_is_review_not_worker_execution(tmp_path,monkeypatch):
+    from control_plane.storage import get_store
+    from personal_ai_api.auth import middleware
+    from personal_ai_api.server.app import app
+    monkeypatch.setenv("PAI_DB_PATH",str(tmp_path/"owner-maintenance.sqlite3"))
+    monkeypatch.setenv("PAI_BOOTSTRAP_TOKEN","fixture-admin")
+    monkeypatch.setenv("PAI_OWNER_APPROVAL_URL","https://example.test/pi/auth/approvals")
+    store=get_store()
+    monkeypatch.setattr(middleware.token_manager,"store",store)
+    token=store.issue_token("fixture-deployer","external-brain","owner",{"deploy:execute"})
+    denied=store.issue_token("fixture-reader","external-brain","owner",{"nodes:read"})
+    hdr={"Authorization":"Bearer "+token}
+    admin={"Authorization":"Bearer fixture-admin"}
+    request={"target_node":"oracle","operation":"owner_maintenance","payload":{"action":"deploy_hermes_control_plane","release":"a"*40}}
+    with TestClient(app) as c:
+        assert c.post("/v1/tasks",headers={"Authorization":"Bearer "+denied},json=request).status_code==403
+        for bad in ({**request,"target_node":"pi5"},{**request,"payload":{**request["payload"],"command":"hostname"}},{**request,"payload":{**request["payload"],"release":"main"}}):
+            assert c.post("/v1/tasks",headers=hdr,json=bad).status_code==400
+        r=c.post("/v1/tasks",headers=hdr,json=request)
+        assert r.status_code==202,r.text
+        task=r.json(); tid=task["task_id"]
+        assert task["status"]=="approval_required" and tid in task["owner_approval_url"]
+        assert c.post(f"/v1/tasks/{tid}/approve",headers=hdr).status_code==403
+        assert c.post(f"/v1/tasks/{tid}/approve",headers=admin).json()["status"]=="owner_action_required"
+        assert store.claim_next_task("oracle") is None
+        assert store.claim_next_task("pi5") is None
+        assert c.get(f"/v1/tasks/{tid}",headers=hdr).json()["owner_action_required"]
+        assert c.post(f"/v1/tasks/{tid}/cancel",headers=admin).json()["status"]=="cancelled"
+        assert store.verify_audit_chain()
+
+def test_mcp_only_forwards_bounded_maintenance(monkeypatch):
+    from pai_mcp import server as m
+    calls=[]
+    monkeypatch.setattr(m,"_api",lambda *a,**k: calls.append(a) or {"status":"approval_required"})
+    payload={"action":"deploy_hermes_control_plane","release":"a"*40}
+    assert m.submit_task("oracle","owner_maintenance",payload)["status"]=="approval_required"
+    with pytest.raises(ValueError): m.submit_task("pi5","owner_maintenance",payload)
+    with pytest.raises(PermissionError): m.submit_task("oracle","exec",{"argv":["hostname"]})
+    assert len(calls)==1

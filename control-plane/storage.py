@@ -337,7 +337,7 @@ class SQLiteStore:
     def approve_task(self, task_id: str) -> bool:
         with self.connect() as db:
             cur = db.execute(
-                "UPDATE tasks SET approved=1,status='queued',updated_at=? WHERE task_id=? AND status='approval_required'",
+                "UPDATE tasks SET approved=1,status=CASE WHEN operation='owner_maintenance' THEN 'owner_action_required' ELSE 'queued' END,updated_at=? WHERE task_id=? AND status='approval_required'",
                 (utcnow(), task_id),
             )
             return cur.rowcount > 0
@@ -353,7 +353,7 @@ class SQLiteStore:
         with self.connect() as db:
             cur = db.execute(
                 "UPDATE tasks SET status='cancelled',error='Cancelled by authorized owner before execution',updated_at=?,completed_at=? "
-                "WHERE task_id=? AND status IN ('approval_required','queued')",
+                "WHERE task_id=? AND status IN ('approval_required','queued','owner_action_required')",
                 (now, now, task_id),
             )
             return cur.rowcount > 0
@@ -376,7 +376,7 @@ class SQLiteStore:
                 (utcnow(), node_id, lease_cutoff),
             )
             row = db.execute(
-                "SELECT * FROM tasks WHERE target_node=? AND status='queued' AND (requires_approval=0 OR approved=1) "
+                "SELECT * FROM tasks WHERE target_node=? AND status='queued' AND operation<>'owner_maintenance' AND (requires_approval=0 OR approved=1) "
                 "ORDER BY created_at LIMIT 1",
                 (node_id,),
             ).fetchone()

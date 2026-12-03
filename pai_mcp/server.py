@@ -137,6 +137,10 @@ def get_node_status(node_id: str) -> dict[str, Any]:
 
 def _validate_task_payload(operation: str, payload: dict[str, Any]) -> None:
     """Reject incorrect tool arguments before forwarding; API remains authority."""
+    if operation == "owner_maintenance":
+        from control_plane.owner_maintenance import validate_request
+        validate_request("oracle", payload)
+        return
     if operation not in {"exec", "shell", "service_status", "service_restart"}:
         raise ValueError("operation must be exec, shell, service_status or service_restart")
     if "timeout" in payload:
@@ -166,7 +170,7 @@ def _validate_task_payload(operation: str, payload: dict[str, Any]) -> None:
 @server.tool()
 def submit_task(
     node_id: str,
-    operation: Literal["exec", "shell", "service_status", "service_restart"],
+    operation: Literal["exec", "shell", "service_status", "service_restart", "owner_maintenance"],
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Submit an authenticated task to a registered node (for example pi5).
@@ -179,10 +183,13 @@ def submit_task(
     High-impact tasks retain independent owner approval.
     Oracle Hermes is control-plane-only. Use enrolled workers for development,
     builds, tests and ordinary work. Never use SSH as a fallback to Oracle.
-    Production maintenance is a separate owner-admin operation.
+    Production maintenance: owner_maintenance, node_id="oracle", payload={"action":"deploy_hermes_control_plane","release":"full reviewed Git SHA"}. Requires deploy:execute and separate owner review; never executes commands. Approval returns owner_action_required.
     """
     _validate_task_payload(operation, payload)
-    if is_control_plane_node_id(node_id):
+    if operation == "owner_maintenance":
+        from control_plane.owner_maintenance import validate_request
+        validate_request(node_id, payload)
+    elif is_control_plane_node_id(node_id):
         raise PermissionError(PLACEMENT_ERROR)
     return _api(
         "POST",
