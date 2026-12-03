@@ -83,20 +83,89 @@ done
 printf '%s\n' "$release" > "$backup/RELEASE"
 client="owner-approval-bridge-$(date -u +%Y%m%dT%H%M%S)-$$"
 issued=0
+phase=configuration
+# Probes consume the entire response into a protected file. In particular,
+# curl | grep -q can close its pipe early and make pipefail reject a valid page.
+probe_dir="$backup/probes"
+mkdir -m 700 "$probe_dir"
+probe_services() {
+ local unit
+ for unit in personal-ai-api personal-ai-mcp hermes-auth; do
+  if ! systemctl is-active --quiet "$unit.service"; then echo "Service $unit is not active" >&2; return 1; fi
+ done
+}
+probe_mcp() {
+ local status
+ status=$(curl -q --noproxy '*' -sS --max-time 4 -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/mcp) || { echo 'MCP connection failed' >&2; return 1; }
+ [[ "$status" == 401 ]] || { echo "MCP unauthorized probe: HTTP $status (expected 401)" >&2; return 1; }
+}
+probe_auth_health() {
+ local expected="${1:-}" status
+ status=$(curl -q --noproxy '*' -sS --max-time 4 -o "$probe_dir/health.json" -w '%{http_code}' http://100.124.153.66:18083/health) || { echo 'Private OAuth health connection failed' >&2; return 1; }
+ [[ "$status" == 200 ]] || { echo "Private OAuth health: HTTP $status" >&2; return 1; }
+ python3 - "$probe_dir/health.json" "$expected" <<'PY'
+import json,sys
+try:
+    with open(sys.argv[1]) as f: data=json.load(f)
+    assert data.get("status")=="ok"
+    assert not sys.argv[2] or data.get("revision")==sys.argv[2]
+except Exception:
+    raise SystemExit("OAuth health response has wrong status or revision")
+PY
+}
+probe_portal() {
+ local kind="$1" status
+ local args=()
+ if [[ "$kind" == private ]]; then
+  args=(--noproxy '*' -H 'Host: relay-gcp.bchbenjamin.in' -H 'X-Forwarded-Host: relay-gcp.bchbenjamin.in' -H 'X-Forwarded-Proto: https' http://100.124.153.66:18083/pi/auth/approvals)
+ else
+  args=(https://relay-gcp.bchbenjamin.in/pi/auth/approvals)
+ fi
+ status=$(curl -q -sS --max-time 8 -o "$probe_dir/portal-$kind.html" -w '%{http_code}' "${args[@]}") || { echo "$kind approval portal connection failed" >&2; return 1; }
+ [[ "$status" == 200 ]] || { echo "$kind approval portal: HTTP $status" >&2; return 1; }
+ if ! grep -Fq 'Task approvals' "$probe_dir/portal-$kind.html" || ! grep -Fq 'Verify your identity' "$probe_dir/portal-$kind.html"; then
+  echo "$kind approval portal: HTTP 200 but owner login page not recognized" >&2; return 1
+ fi
+}
+wait_api() {
+ for _ in $(seq 1 30); do
+  if curl -q --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 && systemctl is-active --quiet personal-ai-api; then return 0; fi
+  sleep 1
+ done
+ echo 'API health check failed' >&2
+ return 1
+}
 rollback() {
   trap - ERR INT TERM
   set +e
-  echo "Installation interrupted; restoring files from $backup" >&2
+  echo "Installation failed in phase $phase; restoring files from $backup" >&2
   for p in "${paths[@]}"; do
    if [[ -f "$backup$p" ]]; then cp -a "$backup$p" "$p"; else rm -f -- "$p"; fi
   done
   if [[ "$issued" == 1 ]]; then
    runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli revoke-client --client-id "$client" >/dev/null
   fi
-  systemctl restart personal-ai-api.service
-  systemctl restart personal-ai-mcp.service
-  systemctl restart hermes-auth.service
-  echo "Rollback attempted; verify service health. Recovery files: $backup" >&2
+  local restore_ok=1
+  for unit in personal-ai-api personal-ai-mcp hermes-auth; do
+    systemctl reset-failed "$unit.service" || restore_ok=0
+  done
+  systemctl restart personal-ai-api.service || restore_ok=0
+  wait_api || restore_ok=0
+  systemctl reset-failed personal-ai-mcp.service || restore_ok=0
+  systemctl restart personal-ai-mcp.service || restore_ok=0
+  systemctl reset-failed hermes-auth.service || restore_ok=0
+  systemctl restart hermes-auth.service || restore_ok=0
+  local ready=0
+  for _ in $(seq 1 30); do
+    if probe_services && probe_mcp && probe_auth_health; then ready=1; break; fi
+    sleep 2
+  done
+  if [[ "$restore_ok" == 1 && "$ready" == 1 ]]; then
+    echo "Rollback restored previous files and verified API/MCP/OAuth health. Recovery files: $backup" >&2
+  else
+    echo "Rollback health NOT verified. Recovery files: $backup" >&2
+    systemctl show personal-ai-api personal-ai-mcp hermes-auth -p Id -p ActiveState -p Result >&2
+  fi
   exit 1
 }
 trap rollback ERR INT TERM
@@ -164,15 +233,11 @@ update(sys.argv[1],{
 update(sys.argv[2],{"PAI_OWNER_APPROVAL_URL":"https://relay-gcp.bchbenjamin.in/pi/auth/approvals"})
 PY
 # Sequential production restarts; no build or test workload on Oracle.
+phase=api-restart
+systemctl reset-failed personal-ai-api.service personal-ai-mcp.service hermes-auth.service
 systemctl restart personal-ai-api.service
-wait_api() {
- for _ in $(seq 1 30); do
-  if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 && systemctl is-active --quiet personal-ai-api; then return 0; fi
-  sleep 1
- done
- return 1
-}
 wait_api
+phase=approval-identity
 python3 - "$approvalfile" <<'PY'
 import json,pathlib,sys,urllib.request
 token=pathlib.Path(sys.argv[1]).read_text().strip()
@@ -182,21 +247,31 @@ if set(identity.get("scopes",[]))!={"tasks:approve"} or identity.get("client_typ
     raise SystemExit("Unexpected approval-service permissions.")
 print("Approval service identity verified.")
 PY
+phase=mcp-restart
+systemctl reset-failed personal-ai-mcp.service
 systemctl restart personal-ai-mcp.service
+phase=oauth-restart
+systemctl reset-failed hermes-auth.service
 systemctl restart hermes-auth.service
+phase=readiness
 healthy=0
-for _ in $(seq 1 40); do
- if systemctl is-active --quiet hermes-auth && systemctl is-active --quiet personal-ai-mcp &&
- [[ $(curl --noproxy '*' -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/mcp) == 401 ]] &&
- curl --noproxy '*' -fsS --max-time 3 http://100.124.153.66:18083/health 2>/dev/null | grep -q 'owner-controls-v2' &&
- curl -fsS --max-time 8 https://relay-gcp.bchbenjamin.in/pi/auth/approvals 2>/dev/null | grep -q 'Task approvals'; then
+for _ in $(seq 1 30); do
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v2 && probe_portal private && probe_portal public; then
   healthy=1; break
  fi
- sleep 1
+ sleep 2
 done
-[[ "$healthy" == 1 ]]
+if [[ "$healthy" != 1 ]]; then
+  echo "Final readiness check failed; individual probe results:" >&2
+  probe_services || true
+  probe_mcp || true
+  probe_auth_health owner-controls-v2 || true
+  probe_portal private || true
+  probe_portal public || true
+  false
+fi
 trap - ERR INT TERM
 echo "Installed owner controls release $release. Backup: $backup"
-echo "API, MCP unauthorized rejection, OAuth revision and public approval portal verified."
+echo "API, MCP unauthorized rejection, OAuth revision and private/public approval portals verified."
 echo "Review pending tasks: https://relay-gcp.bchbenjamin.in/pi/auth/approvals"
 echo "Verify actual Telegram notifications and an owner-controlled OAuth flow before declaring complete."
