@@ -14,6 +14,7 @@ import httpx
 import uvicorn
 from fastapi.responses import JSONResponse
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from pai_mcp.instructions import BRAIN_INSTRUCTIONS
 from pai_mcp.integrations import available_integrations, call_readonly
@@ -23,6 +24,56 @@ from pai_mcp.hermes_sessions import read_native_conversation as _read_native_con
 import asyncio
 from mcp.types import ToolAnnotations, ImageContent, TextContent
 from urllib.parse import quote
+
+
+_DEFAULT_MCP_ALLOWED_HOSTS = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+
+
+def _mcp_transport_security() -> TransportSecuritySettings:
+    """Keep MCP DNS-rebinding protection while allowing explicit proxy hosts.
+
+    Tailscale Serve and other owner-configured reverse proxies preserve their
+    public/tailnet Host header. The SDK's loopback defaults reject that Host
+    with 421, so operators may add exact hostnames through
+    ``PAI_MCP_ALLOWED_HOSTS``. Wildcards are intentionally rejected.
+    """
+    extra_hosts: list[str] = []
+    for raw_host in os.environ.get("PAI_MCP_ALLOWED_HOSTS", "").split(","):
+        host = raw_host.strip().lower()
+        if not host:
+            continue
+        name, separator, raw_port = host.rpartition(":")
+        if separator and raw_port.isdigit():
+            port = int(raw_port)
+            if not 1 <= port <= 65535:
+                raise ValueError("PAI_MCP_ALLOWED_HOSTS contains an invalid port")
+            host_name = name
+            suffix = f":{port}"
+        else:
+            host_name = host
+            suffix = ""
+        labels = host_name.split(".")
+        if (
+            not host_name
+            or len(host_name) > 253
+            or any(
+                not label
+                or len(label) > 63
+                or label.startswith("-")
+                or label.endswith("-")
+                or not re.fullmatch(r"[a-z0-9-]+", label)
+                for label in labels
+            )
+        ):
+            raise ValueError(
+                "PAI_MCP_ALLOWED_HOSTS must contain exact DNS names and optional ports"
+            )
+        extra_hosts.append(host_name + suffix)
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[*_DEFAULT_MCP_ALLOWED_HOSTS, *dict.fromkeys(extra_hosts)],
+        allowed_origins=[],
+    )
 
 api_token_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "pai_mcp_token", default=None
@@ -36,6 +87,7 @@ server = FastMCP(
     port=int(os.environ.get("PAI_MCP_PORT", "8765")),
     streamable_http_path="/mcp",
     stateless_http=True,
+    transport_security=_mcp_transport_security(),
 )
 
 

@@ -44,15 +44,16 @@ session or user UID 1000.
   configuration backups were made under `/var/backups/boot-memory-*` on each
   VM. Kdump was disabled, the reservation was removed from BLS entries and
   persistent defaults, and each VM was rebooted separately. SSH recovered on
-  both. Hermes now has 945 MiB (`MemTotal` 968,564 KiB), no crash reservation
-  and 498 MiB swap. Verify Beeper CLI health after its reboot before calling
+  both. Hermes now has 945 MiB (`MemTotal` 968,564 KiB), no crash reservation,
+  and 1.5 GiB swap (498 MiB preexisting plus a persistent 1 GiB swapfile).
+  Verify Beeper CLI health after its reboot before calling
   its maintenance complete.
 - Tailscale 1.106.3 is installed, enabled and enrolled as a separate device
   (`hermes-agent`, `100.124.153.66`); the Pi retains its own identity. Oracle
   pinged the Pi directly (13 ms). Oracle-to-GCP ping works over DERP (roughly
-  260–777 ms). An SSH attempt from GCP to Oracle triggered Tailscale SSH's
-  additional owner check and was not bypassed. No Serve or Funnel config is
-  enabled.
+  260–777 ms). Tailscale Serve was later enabled for private API/MCP routes;
+  Funnel remains disabled. An SSH attempt from GCP to Oracle triggered
+  Tailscale SSH's additional owner check and was not bypassed.
 - After reboot, the separate `oci-beeper` host recovered with 945 MiB RAM,
   kdump disabled and SSH active. The OCI CLI files are under
   `/home/opc/.local/oci-cli/bin/oci` rather than PATH. No Beeper service,
@@ -63,41 +64,90 @@ session or user UID 1000.
   checkout owner so it does not take ownership of `.git/index`. Oracle Git
   2.52 is installed and a clean checkout of the current
   `auth-centralization` branch is staged. A normal restore safely rejected
-  the source snapshot because it contains 3 approval-required tasks; no
-  Personal AI services have yet been installed on Oracle. The `--restore-
-  staging` mode preserves unresolved tasks for loopback-only testing without
-  a node agent or public ingress. Final production migration still requires
-  owner reconciliation and a quiescent final snapshot.
+  the source snapshot because it contains 3 approval-required tasks. The
+  staging restore path was subsequently used for loopback/private testing;
+  see the dated update below. Final production migration still requires owner
+  reconciliation and a quiescent final snapshot.
 
 ### Cutover still pending
 
 1. Complete the GCP Tailscale SSH owner check, then verify GCP-to-Oracle
    private connectivity and the OAuth introspection path.
-2. Restore a staging copy on Oracle and verify all clients,
-   scopes, OAuth introspection and MCP tools before changing the public relay.
-3. Install the same Hermes release for x86-64; restore consistent runtime
-   state without copying ARM binaries. Keep Oracle Telegram polling disabled
-   until the Pi poller is stopped, then run exactly one poller.
+2. Complete any remaining staging OAuth-introspection checks, then verify
+   all clients, scopes and MCP tools before changing the public relay.
+3. Hermes and Personal AI staging installs already exist on Oracle. Before
+   cutover, reconcile approvals, take a final consistent state copy, and
+   verify runtime state without copying ARM binaries. Keep Oracle Telegram
+   polling disabled until the Pi poller is stopped, then run exactly one.
 4. Move the Pi node and public GCP relay only after private connectivity and
    authenticated task execution work. Pi remains the execution node; desktop
    and Wayland control stay local.
 5. Take final quiescent backups and test rollback before retiring source
    services. The original Pi remains intact for rollback.
 
-No final snapshot, Oracle Hermes install, public MCP switch, Tailscale
-enrollment, or Telegram ownership transfer has completed.
+No final snapshot, public MCP switch, or Telegram ownership transfer has
+completed. Oracle Tailscale enrollment and staging Hermes install are done.
 
 | Component | Now | Target |
 |---|---|---|
 | Personal AI API/SQLite | Pi microSD (`/var/lib/pai-api`) | Oracle boot volume, single writer after cutover |
 | External MCP | Pi, Render relay | Oracle direct HTTPS ingress; Pi bridge retained for local integrations until federation is tested |
-| Hermes native runtime | Pi, ~/.hermes-pi | Oracle after a separate quiesced state migration |
+| Hermes native runtime | Pi is production; Oracle has isolated staging copy | Oracle after final quiesced state migration |
 | Telegram | Pi Hermes polling | Exactly one canonical Hermes poller, eventually Oracle |
 | Beeper and Wayland | Pi | Pi, accessed through explicitly authenticated private tools |
 | Simular Box | Existing HTTPS MCP | Same provider, dedicated authorized credential |
 | Redmi whyred | Planned native Termux inference | Same private inference node |
 | Morphic | Existing Vercel deployment | Same frontend, change upstream only after tests |
 | ChatGPT private plugin | Existing account plugin | Update endpoint, not recreate plugin |
+
+## Verified Oracle staging update — 2026-12-03
+
+- The staging restore and services are installed on Oracle. The production Pi
+  database and services remain authoritative and running; there has been no
+  public relay, ChatGPT connector, node URL, or Telegram cutover. Oracle uses
+  the source control-plane database as an isolated staging copy. It has one Pi
+  node and 3 approval-required tasks; no Oracle node agent is enabled. Do not
+  approve those tasks automatically or use this staging copy as the final
+  migration.
+- Oracle Personal AI API and MCP services are enabled and active on loopback
+  ports 8000 and 8765. SQLite `quick_check` passed. This build exposes 24 MCP
+  tools. API, MCP and node credentials remain isolated; no Oracle node agent
+  is enabled.
+- The Hermes gateway user service is enabled with lingering for `opc`. It runs
+  upstream Hermes v0.23.3 at commit
+  `caafe5389ae585ef77387a962aee05b1bcf17029` in a native x86-64 Python
+  environment. Canonical runtime: `/home/opc/.hermes-pi`. Migrated SQLite
+  files passed integrity checks and contain 37 sessions / 552 messages.
+  Telegram is disabled on Oracle so the Pi remains the sole bot poller. Hermes
+  API binds loopback port 8642; authenticated `/v1/models` and
+  `/v1/capabilities` returned 200.
+- Hermes inference was verified through the configured Gateway using the
+  `gemini-3.5-flash-lite` route: a direct Gateway request returned 200 in
+  15.09s; a Hermes API request returned 200 in 26.04s. The prior
+  `ai-gateway-fast` alias selected `groq/openai/gpt-oss-20b`, returned
+  model-not-found, and ended in Gateway 504. The generic alias timed out
+  before headers in a 90.4s probe. Only the Oracle staging runtime default was
+  changed for the successful check; Pi and production Gateway settings were
+  not changed. Revisit routing before any Telegram cutover.
+- Oracle Tailscale Serve publishes loopback API/MCP over tailnet HTTPS only;
+  Funnel remains disabled. The URLs are
+  `https://hermes-agent.tail7fd6e5.ts.net/` and
+  `https://hermes-agent.tail7fd6e5.ts.net/mcp`. TLS validates from the Pi and
+  application authentication remains required. The SDK initially returned
+  421 for the tailnet Host header. The MCP implementation now accepts exact
+  additional hostnames via `PAI_MCP_ALLOWED_HOSTS`, retains DNS-rebinding
+  protection, and rejects wildcard entries. Configure the exact Oracle
+  tailnet hostname in the MCP service environment before using the endpoint.
+- An authenticated Oracle MCP `submit_task` call executed `hostname` on the Pi
+  while the Pi node temporarily targeted the staging API. The task completed
+  with exit code 0 and output `raspberrypi`. The original Pi node environment
+  was restored and its service restarted, so the Pi again reports to the
+  original production API. This verifies staging task execution only, not
+  production cutover or a persistent Oracle heartbeat.
+- Public MCP still routes through the existing GCP relay to the Pi. Final
+  database migration is blocked on owner reconciliation of 3 approval-
+  required tasks. Public relay migration is separately blocked on the pending
+  GCP Tailscale SSH owner check; neither authorization boundary was bypassed.
 
 ## Phase 0 — capture and rehearse
 
