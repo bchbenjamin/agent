@@ -70,3 +70,36 @@ Back up installed files and service environment before deployment.
 The source change does not itself configure production credentials or deliver
 a Telegram message. The local administrator performs installation; the
 external MCP must not self-approve this rollout.
+
+
+## Owner maintenance requests
+
+Use the MCP operation owner_maintenance, target oracle, with exactly
+{"action":"deploy_hermes_control_plane","release":"<full reviewed Git commit SHA>"}.
+Requires deploy:execute. The separate owner portal reviews the exact release,
+even when no execution worker is online. The ordinary task runner never claims
+these requests, even after approval. An approved maintenance request has status
+owner_action_required, not completed: the owner executes the release through the
+local administrator installer. No remote raw privilege escalation or
+self-approval is introduced. The owner can cancel an approved but unperformed
+maintenance request. Ordinary approval-required worker requests still execute
+through the existing queue after the owner approves.
+
+## Bootstrap installer
+
+The reviewed release includes deployment/oracle/update-owner-controls.sh.
+Build the source archive on an authorized worker from the reviewed Git commit,
+including control-plane, personal-ai-api, pai_mcp, deployment/gcp/hermes_auth
+and deployment/oracle/update-owner-controls.sh. Write that commit SHA into a
+RELEASE file in the extracted release directory and verify the transfer hash.
+The owner runs the installer in an interactive administrator session on the
+Oracle Hermes host, supplying the extracted release directory as its argument.
+The owner must confirm the exact reviewed SHA and provide the existing Hermes
+Telegram bot credential privately if needed and the verified private owner chat ID.
+The script checks the existing dependency lock, keeps current service units
+and databases, takes protected backups, creates an approval-only local identity,
+validates the private Telegram chat, updates the selected files, checks live
+health and restores files on failure. No dependency installation or heavy tests
+run on Oracle. This is a bootstrap and subsequent owner-local rollout tool,
+not an executable route accessible to an OAuth application.
+Actual notifications and OAuth grants require the acceptance steps above.

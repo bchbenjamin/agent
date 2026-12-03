@@ -364,7 +364,7 @@ router.post('/auth/approvals/resolve',async ctx=>{
   if(!selected){ctx.status=400;return;}
   let result;
   try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest);}catch{ctx.status=409;ctx.body='Task unavailable, changed, or no longer pending. Reopen the approval queue.';return;}
-  interactionPage(ctx,{title:'Decision recorded',subtitle:'Control-plane response',body:'<p>Task: '+escapeHtml(selected.task)+'</p><p>Status: '+escapeHtml(String(result.status))+'</p><p><a href="/pi/auth/approvals">Return to approvals</a></p>'});
+  interactionPage(ctx,{title:'Decision recorded',subtitle:'Control-plane response',body:'<p>Task: '+escapeHtml(selected.task)+'</p><p>Status: '+escapeHtml(String(result.status))+'</p>'+(result.approval_message?'<p>'+escapeHtml(result.approval_message)+'</p>':'')+(result.operation==='owner_maintenance'&&result.payload?.release?'<p>Reviewed release: <code>'+escapeHtml(result.payload.release)+'</code></p>':'')+'<p><a href="/pi/auth/approvals">Return to approvals</a></p>'});
 });
 if(approvalBridge?.botToken && approvalBridge?.chatId){
   // A notification-state error must not take the OAuth server offline.
