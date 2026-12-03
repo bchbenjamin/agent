@@ -1,0 +1,28 @@
+[Unit]
+Description=Personal AI Pi Node Agent for Oracle Staging
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=pai-agent
+Group=pai-agent
+WorkingDirectory=/opt/personal-ai
+EnvironmentFile=/etc/personal-ai/node-oracle-staging.env
+Environment=PAI_EXECUTION_HELPER=/usr/local/libexec/pai-privileged
+Environment=PAI_NODE_AGENT_REQUIRE_USER_HELPER=true
+ExecStart=/opt/personal-ai/.venv/bin/python -m node_agent.cli
+Restart=always
+RestartSec=20
+UMask=0077
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/home/bchbenjamin /var/lib/pai-agent
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

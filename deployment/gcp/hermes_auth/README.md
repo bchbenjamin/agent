@@ -36,7 +36,7 @@ Do not disable WAF/browser integrity globally. After the Pi update, verify the p
 
 ## Verification and rollback
 
-GCP deployment verification: service active and enabled, public authorization-server and protected-resource metadata HTTP 200, OIDC discovery HTTP 200, and public introspection HTTP 404. Public unauthenticated MCP currently returns 401 but has no resource-metadata challenge until the Pi privileged updater is run. A live owner TOTP login reached the consent page. The isolated Node integration suite passed 6/6, including PKCE mismatch rejection, authorization-code exchange, audience-bound introspection, refresh rotation and replay rejection, and access-token revocation; Python introspection unit tests passed 4/4. A production ChatGPT authorization-code exchange and OAuth-authenticated MCP request are still pending the Pi update and owner-side ChatGPT registration. Never log request bodies, authorization headers, codes, tokens, owner credentials, or database URLs.
+GCP deployment verification: service active and enabled at initial deployment; public authorization-server and protected-resource metadata and OIDC discovery returned HTTP 200. An initial owner TOTP login reached consent. The isolated Node integration suite passed 6/6, including PKCE mismatch rejection, authorization-code exchange, audience-bound introspection, refresh rotation and replay rejection, and access-token revocation; Python introspection unit tests passed 4/4. A production ChatGPT authorization-code exchange and OAuth-authenticated MCP request were not verified in that deployment check. Never log request bodies, authorization headers, codes, tokens, owner credentials, or database URLs.
 
 To roll back, stop/disable `hermes-auth.service`, remove only its Nginx route include, and restore the previous Nginx config. Legacy Personal AI scoped bearer clients remain valid independently. Do not drop OAuth tables until the owner confirms no outstanding grants; an OAuth rollback does not require deleting identity/session tables.
 
@@ -51,3 +51,31 @@ From the normal Pi user, after pulling the tested branch:
     bash deployment/install/deploy-hermes-auth-ui-from-pi.sh
 
 This sends only the two reviewed source files and updater over Tailscale SSH, backs up installed source, restarts only hermes-auth.service, and checks the local health revision consent-ui-v2. It preserves the owner identity, Neon database, signing keys, existing OAuth grants, Pi services, Nginx and inference gateway. If the update fails it restores the previous source and checks service readiness. Start a fresh ChatGPT OAuth connection after successful deployment rather than reusing the previous interaction.
+
+### Post-Oracle-migration live verification — 2026-12-03
+
+Oracle is not the OAuth authorization server. Its Personal AI API/MCP
+services validate resource tokens using the private GCP introspection path;
+the issuer and owner login remain on GCP behind the existing Cloudflare
+Tunnel. No `hermes-auth` service or owner TOTP secret is installed on Oracle,
+so the migration does not create a second TOTP configuration to drift.
+
+From the Pi, the public authorization-server metadata, protected-resource
+metadata and OIDC discovery endpoints returned HTTP 200. The public MCP
+endpoint returned HTTP 401 with the advertised resource-metadata
+`WWW-Authenticate` challenge when called without a bearer token. This verifies
+discovery and the unauthenticated resource challenge only; it does not verify
+owner login, consent, callback, token exchange, refresh or an OAuth bearer MCP
+request.
+
+The Pi and Oracle clocks report NTP synchronization. The auth implementation
+uses a five-attempt rolling five-minute owner-login limit and records login
+outcomes in the Neon audit tables. Current GCP rate-limit state, owner
+identity environment values, TOTP configuration and sanitized service logs
+could not be inspected because Tailscale SSH presented an owner check. No
+login attempts were made and no password, TOTP seed, session or grant was
+changed. Complete the owner check at
+`https://login.tailscale.com/a/l1621a99737c1a4`, then use the existing
+verified SSH host configuration to inspect `hermes-auth.service` and its
+sanitized journal before attempting a single owner-controlled login. Do not
+reset the authenticator or relax the rate limit as a diagnostic shortcut.
