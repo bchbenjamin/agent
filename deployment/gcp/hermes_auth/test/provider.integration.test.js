@@ -285,6 +285,11 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
   const tokenResponse = await exchange(validAuthorization,validAuthorization.verifier);
   assert.equal(tokenResponse.status,200,`${await tokenResponse.clone().text()}\n${output.slice(-1500)}`);
   const tokens = await tokenResponse.json();
+  for (let i=0;i<20 && !output.includes('"event":"oauth_token_exchange","status":200');i++) await new Promise(resolve=>setTimeout(resolve,25));
+  assert.ok(output.includes('"event":"oauth_browser_handoff","status":303,"callback":"stable","outcome":"code"'));
+  assert.ok(output.includes('"event":"oauth_token_exchange","status":200'));
+  assert.ok(!output.includes(tokens.access_token),'access token leaked into logs');
+
   assert.equal(tokens.token_type,'Bearer');
   assert.ok(tokens.expires_in > 0 && tokens.expires_in <= 3600);
   assert.ok(tokens.refresh_token,`refresh token absent; response keys=${Object.keys(tokens).join(',')}; scopes=${tokens.scope||''}; server=${output.slice(-1000)}`);

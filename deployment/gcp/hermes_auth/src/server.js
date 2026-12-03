@@ -60,7 +60,7 @@ const provider = new Provider(issuer, {
     const grant = await provider.Grant.find(source.grantId);
     return String(grant?.getOIDCScope?.() || '').split(/\s+/).includes('offline_access');
   },
-  ttl: { AccessToken: ACCESS_SECONDS, AuthorizationCode: 60, IdToken: 300, RefreshToken: MAX_GRANT_SECONDS, Session: 60 * 60 * 12, Grant: MAX_GRANT_SECONDS },
+  ttl: { AccessToken: ACCESS_SECONDS, AuthorizationCode: 180, IdToken: 300, RefreshToken: MAX_GRANT_SECONDS, Session: 60 * 60 * 12, Grant: MAX_GRANT_SECONDS },
   cookies: { keys: [process.env.OIDC_COOKIE_KEY], short: { secure: true, sameSite: 'lax' }, long: { secure: true, sameSite: 'lax' } },
   interactions: { policy: basePolicy, url: (_ctx, interaction) => `${issuer}/auth/interaction/${interaction.uid}` },
   findAccount: async (_ctx, accountId) => accountId === process.env.HERMES_OWNER_USER_ID ? {
@@ -114,6 +114,32 @@ provider.keys = [process.env.OIDC_COOKIE_KEY];
 const app = new Koa();
 app.proxy = true;
 app.keys = [process.env.OIDC_COOKIE_KEY];
+// Record only the outcome of the browser handoff and token exchange. Never
+// record authorization codes, state, assertions, tokens, URL query or cookies.
+app.use(async (ctx, next) => {
+  const path = ctx.path;
+  const method = ctx.method;
+  const candidate = path === '/pi/auth' || path.startsWith('/pi/auth/') || (path === '/pi/token' && method === 'POST');
+  if (candidate) {
+    ctx.res.once('finish', () => {
+      const status = ctx.res.statusCode;
+      if (path === '/pi/token') {
+        console.log(JSON.stringify({event:'oauth_token_exchange',status}));
+        return;
+      }
+      const location = ctx.res.getHeader('location');
+      if (typeof location !== 'string') return;
+      try {
+        const url = new URL(location);
+        if (url.origin !== 'https://chatgpt.com') return;
+        const callback = url.pathname === '/connector_platform_oauth_redirect' ? 'stable' : /^\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(url.pathname) ? 'specific' : null;
+        if (callback) console.log(JSON.stringify({event:'oauth_browser_handoff',status,callback,outcome:url.searchParams.has('code')?'code':url.searchParams.has('error')?'error':'other'}));
+      } catch { /* internal relative redirects are not callback events */ }
+    });
+  }
+  await next();
+});
+
 app.use(bodyParser({ enableTypes: ['json','form'], jsonLimit: '8kb', formLimit: '8kb' }));
 const router = new Router({ prefix: '/pi' });
 const metadataRouter = new Router();
@@ -280,7 +306,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'session-controls-v1' }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'mobile-handoff-diagnostics-v1' }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());
