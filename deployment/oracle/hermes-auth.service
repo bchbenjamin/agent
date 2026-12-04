@@ -1,5 +1,5 @@
 [Unit]
-Description=Hermes centralized OAuth authorization service (Oracle)
+Description=Coneale centralized OAuth authorization service (legacy unit name)
 After=network-online.target tailscaled.service
 Wants=network-online.target
 Requires=tailscaled.service
@@ -38,3 +38,4 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 [Install]
 WantedBy=multi-user.target
+Alias=coneale-auth.service

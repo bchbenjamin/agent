@@ -246,7 +246,7 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
     if (step.response) {
       let page=step.page;
       let html=await step.response.clone().text();
-      if (html.includes('Sign in to Hermes')) {
+      if (html.includes('Sign in to Coneale')) {
         const csrf=html.match(/name="csrf" value="([^"]+)"/)?.[1];
         assert.ok(csrf,'login form did not include a CSRF token');
         const uid=page.pathname.split('/').at(-1);

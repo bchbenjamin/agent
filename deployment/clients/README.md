@@ -8,7 +8,7 @@ The token is saved in the owner's existing protected credential directory. Enter
 
 ## ChatGPT
 
-The private Hermes Personal AI plugin was created in the owner's account with the existing public Streamable HTTP endpoint and API-key bearer authentication. Open the plugin's connection UI, install/connect explicitly and enter the separate ChatGPT token. The plugin does not grant approval or admin scope. Check tool discovery before using it. Its public transport still depends on Render.
+The existing private ChatGPT custom MCP connection is the Coneale Personal AI integration. It uses the GCP relay's OAuth-protected Streamable HTTP endpoint; the current URL is `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp`. The checked-in `chatgpt-plugin/` package is a sanitized historical compatibility manifest, not the live account registration. Keep the existing connection and grants; a connector refresh is needed to show the current server name and full tool schema. The connector does not grant approval or admin scope.
 
 ## Claude
 
@@ -32,7 +32,7 @@ Run the existing local protocol verifier with the client token file (no secret i
 
 ## Optional integration configuration (separate from core upgrade)
 
-After core activation, configure each available integration independently with the existing authorized Hermes credential. These operations update only the protected MCP environment; they do not overwrite Hermes's credentials or restart any service:
+After core activation, configure each available integration independently with the existing authorized Coneale credential. These operations update only the protected MCP environment; they do not overwrite upstream Hermes Agent credentials or restart any service:
 ```sh
 sudo python3 deployment/clients/integration-env.py box
 sudo python3 deployment/clients/integration-env.py history

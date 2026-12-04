@@ -11,7 +11,7 @@ const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a
 const sign=(key,task,intent)=>createHmac('sha256',key).update('same-bot-v1:'+intent+':'+taskDigest(task)).digest('base64url').slice(0,24);
 const display=value=>JSON.stringify(value).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
 export function approvalText(task) {
-  return 'Hermes routine approval\nTask: '+task.task_id+'\nRequester: '+display(task.client_id)
+  return 'Coneale routine approval\nTask: '+task.task_id+'\nRequester: '+display(task.client_id)
     +'\nDevice: '+display(task.target_node)+'\nOperation: '+display(task.operation)
     +'\nExact payload:\n'+display(task.payload)+'\nApprove only this exact request.';
 }

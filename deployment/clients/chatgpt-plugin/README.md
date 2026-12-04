@@ -1,6 +1,6 @@
 # Portable private plugin source
 
-This is a sanitized source representation of the existing Hermes Personal AI
+This is a sanitized source representation of the existing Coneale Personal AI
 plugin (not an exact byte-for-byte export). The existing private plugin ID
 is documented in docs/deployment/current-state.md. On migration, update
 that existing plugin rather than creating a duplicate. Change only the

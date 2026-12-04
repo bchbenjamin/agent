@@ -12,7 +12,7 @@ export function approvalPath(id, intent) {
 }
 export function notice(task, origin, chatId) {
   if (!validTask(task.task_id)) throw new Error('Invalid task');
-  return {chat_id:chatId,link_preview_options:{is_disabled:true},text:'Hermes external task awaiting owner approval\nTask: '+task.task_id+'\nRequester: '+String(task.client_id).slice(0,120)+'\nNode: '+String(task.target_node).slice(0,80)+'\nOperation: '+String(task.operation).slice(0,80)+'\nReview the exact command in the secure owner portal. No operation has been approved.',
+  return {chat_id:chatId,link_preview_options:{is_disabled:true},text:'Coneale external task awaiting owner approval\nTask: '+task.task_id+'\nRequester: '+String(task.client_id).slice(0,120)+'\nNode: '+String(task.target_node).slice(0,80)+'\nOperation: '+String(task.operation).slice(0,80)+'\nReview the exact command in the secure owner portal. No operation has been approved.',
     reply_markup:{inline_keyboard:[[{text:'Review & approve',url:origin+approvalPath(task.task_id,'approve')},{text:'Review & deny',url:origin+approvalPath(task.task_id,'deny')}]]}};
 }
 export class ApprovalBridge {

@@ -18,6 +18,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from pai_mcp.instructions import BRAIN_INSTRUCTIONS
 from control_plane.execution_placement import is_control_plane_node_id, PLACEMENT_ERROR, PLACEMENT_POLICY, NO_WORKERS
+from control_plane.config import api_base_url
 from pai_mcp.integrations import available_integrations, call_readonly
 from pai_mcp.integrations import call_box_probe
 from pai_mcp.hermes_sessions import list_native_conversations as _list_native_conversations
@@ -79,10 +80,10 @@ def _mcp_transport_security() -> TransportSecuritySettings:
 api_token_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "pai_mcp_token", default=None
 )
-API_URL = os.environ.get("PAI_API_URL", "https://api.hermes.bchbenjamin.in").rstrip("/")
+API_URL = api_base_url()
 HTTP_TRUST_ENV = os.environ.get("PAI_HTTP_TRUST_ENV", "false").lower() == "true"
 server = FastMCP(
-    "Personal AI Infrastructure",
+    "Coneale Personal AI",
     instructions=BRAIN_INSTRUCTIONS,
     host=os.environ.get("PAI_MCP_HOST", "127.0.0.1"),
     port=int(os.environ.get("PAI_MCP_PORT", "8765")),
@@ -97,6 +98,17 @@ def _token() -> str:
     if not token:
         raise RuntimeError("No Personal AI API bearer token is available")
     return token
+
+
+def _helper_launcher(product_name: str, legacy_name: str) -> list[str]:
+    """Prefer a Coneale command alias and fall back to the installed legacy name."""
+    script = (
+        "import os,sys; base=os.path.expanduser('~/.local/bin/'); "
+        "names=sys.argv[1:3]; args=sys.argv[3:]; "
+        "p=next((base+n for n in names if os.path.isfile(base+n)), base+names[-1]); "
+        "os.execv(p,[p,*args])"
+    )
+    return ["python3", "-c", script, product_name, legacy_name]
 
 
 def _api(
@@ -204,8 +216,7 @@ def submit_task(
 
 def _browser_task(node_id: str, argv: list[str]) -> dict[str, Any]:
     # Preserve existing terminal scope and approval enforcement.
-    launcher = ["python3", "-c",
-        "import os,sys; p=os.path.expanduser('~/.local/bin/hermes-browser'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher = _helper_launcher("coneale-browser", "hermes-browser")
     return submit_task(node_id, "exec", {"argv":launcher+argv,"timeout":120})
 
 
@@ -256,7 +267,7 @@ def desktop_action(node_id: str, action: Literal["windows","apps","focus","state
     if len(encoded.encode())>12000:raise ValueError("Desktop arguments exceed limit")
     if action not in {"windows","apps","focus","state","click","type","key","scroll","drag","screenshot","doctor"}:
         raise ValueError("Unsupported desktop action")
-    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher=_helper_launcher("coneale-desktop", "hermes-desktop")
     return submit_task(node_id,"exec",{"argv":launcher+[action,encoded],"timeout":45})
 
 
@@ -270,7 +281,7 @@ def desktop_plan(node_id: str, window_title: str, steps: list[dict[str, Any]], s
         raise ValueError("Exact title and 1–6 steps required")
     encoded=json.dumps({"window_title":window_title,"steps":steps,"screenshot":screenshot},ensure_ascii=False)
     if len(encoded.encode())>12000:raise ValueError("Plan exceeds limit")
-    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher=_helper_launcher("coneale-desktop", "hermes-desktop")
     return submit_task(node_id,"exec",{"argv":launcher+["plan",encoded],"timeout":115})
 
 
@@ -289,8 +300,52 @@ def file_action(node_id: str, action: Literal["list","read","write","edit","mkdi
         raise ValueError("Unsupported file operation")
     encoded=json.dumps(arguments,ensure_ascii=False)
     if len(encoded.encode())>12000:raise ValueError("File arguments exceed limit")
-    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-files'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher=_helper_launcher("coneale-files", "hermes-files")
     return submit_task(node_id,"exec",{"argv":launcher+[action,root,path,encoded],"timeout":30})
+
+
+def _is_desktop_controller_task(task: dict[str, Any]) -> bool:
+    payload=task.get("payload") or {}
+    argv=payload.get("argv") or []
+    if not isinstance(argv, list) or not argv or not all(isinstance(value, str) for value in argv):
+        return False
+    direct_controller = (
+        isinstance(argv, list) and len(argv) >= 2
+        and Path(argv[0]).name in {"coneale-desktop", "hermes-desktop"}
+    )
+    coneale_controller = (
+        isinstance(argv, list) and len(argv) >= 6
+        and argv[:2] == ["python3", "-c"]
+        and "base=os.path.expanduser('~/.local/bin/')" in argv[2]
+        and argv[3:5] == ["coneale-desktop", "hermes-desktop"]
+    )
+    legacy_controller = (
+        isinstance(argv, list) and len(argv) == 5
+        and argv[:2] == ["python3", "-c"]
+        and argv[2] == "import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"
+    )
+    return task.get("operation") == "exec" and (direct_controller or coneale_controller or legacy_controller)
+
+
+def _desktop_screenshot(task: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
+    """Return metadata and validated JPEG bytes only for an owned desktop screenshot task."""
+    if not _is_desktop_controller_task(task):
+        return None
+    argv=(task.get("payload") or {}).get("argv") or []
+    action_index = 1 if Path(argv[0]).name in {"coneale-desktop", "hermes-desktop"} else (3 if len(argv) == 5 else 5)
+    if len(argv) <= action_index or argv[action_index] != "screenshot":
+        return None
+    if task.get("status") != "completed":
+        return None
+    data=json.loads(task["result"]["stdout"])
+    image=data.pop("image",None)
+    if not image:
+        return None
+    encoded=image.pop("base64",None)
+    if not isinstance(encoded,str) or image.get("mime")!="image/jpeg" or len(encoded)>24000 or not base64.b64decode(encoded,validate=True).startswith(b"\xff\xd8"):
+        raise ValueError("Invalid desktop image")
+    data["image_metadata"]=image
+    return data, encoded
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -299,22 +354,16 @@ def desktop_result(task_id: str) -> list[TextContent | ImageContent]:
     Poll until complete. For a crop, add region_x/y to the image coordinate scaled by region_width/height divided by image_width/height. For a full image use capture_width/height.
     Do not repeat input actions while a task is pending.
     """
-    task=get_task(task_id)
+    task=_api("GET", f"/v1/tasks/{quote(task_id, safe='')}")
     if task.get("status")!="completed":
         return [TextContent(type="text",text=json.dumps({"status":task.get("status"),"error":task.get("error")}))]
-    payload=task.get("payload") or {}
-    argv=payload.get("argv") or []
-    if not isinstance(argv,list) or len(argv)!=5 or "hermes-desktop" not in argv[2]:
-        raise ValueError("Not a desktop controller task")
-    data=json.loads(task["result"]["stdout"])
-    image=data.pop("image",None)
-    if image:
-        encoded=image.pop("base64")
-        if image.get("mime")!="image/jpeg" or len(encoded)>24000 or not base64.b64decode(encoded,validate=True).startswith(b"\xff\xd8"):
-            raise ValueError("Invalid desktop image")
-        data["image_metadata"]=image
+    result=_desktop_screenshot(task)
+    if result:
+        data, encoded=result
         return [TextContent(type="text",text=json.dumps(data)),ImageContent(type="image",data=encoded,mimeType="image/jpeg")]
-    return [TextContent(type="text",text=json.dumps(data,ensure_ascii=False))]
+    if _is_desktop_controller_task(task):
+        return [TextContent(type="text",text=task.get("result",{}).get("stdout", ""))]
+    raise ValueError("Not a desktop controller task")
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -413,9 +462,16 @@ def read_owner_soul() -> dict[str, Any]:
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def get_task(task_id: str) -> dict[str, Any]:
-    """Retrieve task status and execution result."""
-    return _api("GET", f"/v1/tasks/{quote(task_id, safe='')}")
+def get_task(task_id: str):
+    """Retrieve task status and execution result. Desktop screenshots return native MCP image content."""
+    task = _api("GET", f"/v1/tasks/{quote(task_id, safe='')}")
+    screenshot = _desktop_screenshot(task)
+    if screenshot:
+        data, encoded = screenshot
+        summary = {key: task[key] for key in ("task_id", "status", "operation", "target_node", "created_at", "completed_at") if key in task}
+        summary["screenshot"] = data.get("image_metadata", {})
+        return [TextContent(type="text", text=json.dumps(summary)), ImageContent(type="image", data=encoded, mimeType="image/jpeg")]
+    return task
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))

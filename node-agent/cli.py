@@ -6,6 +6,7 @@ import os
 import stat
 from pathlib import Path
 
+from control_plane.config import api_base_url
 from node_agent.core.agent import NodeAgent
 
 
@@ -25,7 +26,7 @@ def main():
     parser.add_argument("--node-id", default=os.environ.get("PAI_NODE_ID", "pi5"))
     parser.add_argument(
         "--api-url",
-        default=os.environ.get("PAI_API_URL", "https://api.hermes.bchbenjamin.in"),
+        default=api_base_url(),
     )
     parser.add_argument(
         "--token-file",

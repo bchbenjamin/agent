@@ -12,7 +12,7 @@ The design has two isolated layers:
    - `https://relay-gcp.bchbenjamin.in/pi/api/`: authenticated API/control-plane relay.
    - `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp`: OAuth-authenticated MCP Streamable HTTP relay.
 
-Oracle VM `hermes-network-vnic` (`10.0.1.42`) is the authoritative control plane and Hermes orchestration host. It owns the API/MCP services, OAuth authorization service, persistent control-plane database, credentials and task queue. The Raspberry Pi (`100.73.46.31`) is a registered, independently optional execution/desktop/hardware worker; it is not an intermediary for Oracle Beeper. Oracle Beeper (`10.0.1.212`) is reachable directly over the private VCN, though its controller forwarding service is currently disabled after a restart authentication failure pending authorized-key repair. GCP keeps independent public relay and inference-gateway responsibilities. Telegram remains on the held-for-cutover gateway until a single-poller transfer is verified.
+Oracle VM `hermes-network-vnic` (`10.0.1.42`) is the authoritative Coneale control plane, running the upstream Hermes Agent orchestration runtime. It owns the API/MCP services, OAuth authorization service, persistent control-plane database, credentials and task queue. The Raspberry Pi (`100.73.46.31`) is a registered, independently optional execution/desktop/hardware worker; it is not an intermediary for Oracle Beeper. Oracle Beeper (`10.0.1.212`) is reachable directly over the private VCN, though its controller forwarding service is currently disabled after a restart authentication failure pending authorized-key repair. GCP keeps independent public relay and inference-gateway responsibilities. Telegram remains on the held-for-cutover gateway until a single-poller transfer is verified.
 
 The API and MCP adapter do not route personal context to the AI Gateway. Nodes call the gateway for inference independently; the gateway cannot initiate calls into Layer 2.
 
@@ -56,7 +56,7 @@ All endpoints except /health require authentication unless they are explicitly n
 | POST | /v1/context/remember | Save owner-confirmed shared context with client provenance |
 | GET | /v1/context/documents/{document_id} | Read a paginated indexed record |
 
-Supported task operations: exec, shell, service_status, and service_restart. Ordinary exec and shell tasks are preauthorized for the owner-bound trusted OAuth client; other clients and high-impact operations retain approval requirements. Beeper and computer-use remain first-class local Hermes MCP integrations; the Personal AI node agent does not impersonate or replace their upstream MCP servers.
+Supported task operations: exec, shell, service_status, and service_restart. Ordinary exec and shell tasks are preauthorized for the owner-bound trusted OAuth client; other clients and high-impact operations retain approval requirements. Beeper and computer-use remain first-class Coneale integrations; the node agent does not impersonate or replace their upstream MCP servers.
 
 ## Security model
 
@@ -87,7 +87,7 @@ For local stdio MCP, set PAI_API_TOKEN to a client-scoped token and use PAI_MCP_
 
 Issue production client tokens through the pai-api account:
 
-    sudo -u pai-api env PAI_DB_PATH=/var/lib/pai-api/control-plane.sqlite3 /opt/personal-ai/.venv/bin/python -m personal_ai_api.cli issue-token --client-id hermes-agent --client-type hermes --user owner --scopes context:read,nodes:read,files:read,terminal:execute,services:manage
+    sudo -u pai-api env PAI_DB_PATH=/var/lib/pai-api/control-plane.sqlite3 /opt/personal-ai/.venv/bin/python -m personal_ai_api.cli issue-token --client-id coneale-agent --client-type hermes --user owner --scopes context:read,nodes:read,files:read,terminal:execute,services:manage
 
 Issue a separate context-index token with only context:write:
 

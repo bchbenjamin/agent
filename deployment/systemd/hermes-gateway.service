@@ -1,5 +1,5 @@
 [Unit]
-Description=Hermes Agent Gateway - Messaging Platform Integration
+Description=Coneale Agent Gateway (upstream Hermes Agent runtime)
 After=network.target
 
 [Service]
@@ -13,3 +13,4 @@ RestartSec=5
 
 [Install]
 WantedBy=default.target
+Alias=coneale-agent.service

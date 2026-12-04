@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Personal AI API",
+    title="Coneale Personal AI API",
     description="Authenticated personal context, node orchestration and task control plane.",
     version="0.2.0",
     lifespan=lifespan,
@@ -61,4 +61,9 @@ app.include_router(context_router, prefix="/v1", tags=["Context"])
 
 @app.get("/")
 def root():
-    return {"service": "personal-ai-api", "docs": "/docs", "health": "/health"}
+    return {
+        "product": "coneale",
+        "service": "personal-ai-api",
+        "docs": "/docs",
+        "health": "/health",
+    }

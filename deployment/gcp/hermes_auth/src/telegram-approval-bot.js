@@ -1,5 +1,5 @@
 // A separate approval bot, not a plugin or tool of the model-facing gateway.
-// Never poll the existing Hermes bot token.
+// Never poll the existing Coneale bot token; it is owned by the native upstream Hermes runtime.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { validTask, taskDigest, approvalPath } from './approval-bridge.js';
@@ -66,7 +66,7 @@ export class TelegramApprovalBot {
     await rename(tmp,this.stateFile);
   }
   async deliver(task) {
-    const text='Hermes routine task — your decision required\nTask: '+task.task_id
+    const text='Coneale routine task — your decision required\nTask: '+task.task_id
       +'\nRequester: '+String(task.client_id)+'\nDevice: '+String(task.target_node)
       +'\nOperation: '+String(task.operation)+'\nExact payload:\n'+JSON.stringify(task.payload)
       +'\nOnly approve if you intend this exact operation.';

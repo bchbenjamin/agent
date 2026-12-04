@@ -1,5 +1,5 @@
 [Unit]
-Description=Personal AI API and Control Plane
+Description=Coneale Personal AI API and Control Plane (legacy unit name)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=10min
@@ -24,3 +24,4 @@ MemoryDenyWriteExecute=true
 
 [Install]
 WantedBy=multi-user.target
+Alias=coneale-api.service

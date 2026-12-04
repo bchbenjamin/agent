@@ -1,5 +1,5 @@
 [Unit]
-Description=Private read-only Beeper bridge for Hermes MCP
+Description=Private read-only Beeper bridge for Coneale MCP
 [Socket]
 ListenStream=/run/personal-ai-beeper.sock
 SocketUser=root
@@ -10,3 +10,4 @@ MaxConnections=3
 RemoveOnStop=yes
 [Install]
 WantedBy=sockets.target
+Alias=coneale-beeper.socket

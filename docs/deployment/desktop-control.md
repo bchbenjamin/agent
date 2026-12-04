@@ -16,13 +16,23 @@ extracted only the binary. Doctor confirmed screencopy, virtual pointer,
 virtual keyboard, layer shell, data control and AT-SPI; no portal remote
 desktop. No new daemon, privilege, package install, clipboard/recording
 tool exposure, or external port. The controller uses the existing owner
-execution identity and fixed upstream paths/arguments.
+execution identity and fixed upstream paths/arguments. On Labwc, starting the
+computer-use-linux enumeration path before sending virtual seat input could
+restore Chrome as the active surface. For native input, the controller now
+activates the exact requested window, requires the backend's fresh
+`exact_window_focused` confirmation, closes that MCP process, and only then
+sends the requested action over wlroots virtual input. It never retries an
+action after dispatch.
 
-Controller ~/.local/bin/hermes-desktop, source integrations/desktop/controller.py.
+Controller ~/.local/bin/hermes-desktop, with the Coneale compatibility
+command ~/.local/bin/coneale-desktop installed by
+`deployment/install/install-coneale-command-aliases.sh`; source
+integrations/desktop/controller.py. The MCP launcher prefers the Coneale
+alias and falls back to the legacy helper name without replacing either.
 Live acceptance: window listing, bounded screenshot, exact window focus,
-click entry, type "Hermes GUI test", verify field contents, click button,
-verify callback, terminate only temporary Tk fixture. Scroll/drag/key and
-real LinkedIn extension test not yet accepted. Shared desktop seat: never
+Wayland keyboard input into a temporary terminal fixture and verified
+temporary file creation. Full click/drag/accessibility and real LinkedIn
+extension workflows remain unaccepted. Shared desktop seat: never
 interfere with owner or concurrent agents. Require unique exact focused
 window title for native input; inspect fresh screenshot before acting.
 Currently input refuses scaled, rotated and multi-output layouts. Screenshots
@@ -44,8 +54,12 @@ Use the current screenshot and title; never guess.
 ## Cloud clients
 
 MCP source registers desktop_action(node_id, action, arguments) and
-desktop_result(task_id). The latter returns actual MCP ImageContent plus
-dimensions for screenshots; node task access checks remain enforced.
+desktop_result(task_id). Both that tool and get_task return actual MCP
+ImageContent for a verified completed desktop screenshot, rather than putting
+base64 in text; node task access checks remain enforced. The public endpoint
+initialized and returned 24 tools in a live test on 2026-12-04. The currently
+connected ChatGPT tool wrapper still exposes a smaller cached set; refresh its
+schema before assuming every public MCP tool is available in that wrapper.
 discover_addons(query) searches the reviewed scoped capability catalog and
 returns exact invocation routes. client_capabilities advertises discovery;
 initialization instructions require relevant add-ons before ad hoc shell
@@ -64,10 +78,10 @@ This focused upgrade backs up installed MCP source, installs reviewed tool,
 instruction, catalog and skill files, checks registration, restarts only
 the external MCP service, and checks unauthenticated rejection. Existing
 API, node, OAuth, integration adapters and token files are preserved.
-Beeper socket migration is separate. Verify authenticated tools/list and
-desktop_action/desktop_result from external client after upgrade. Current
-production service still exposes the previous tool set; local owner upgrade
-is required because remote privileged installation is restricted.
+Beeper socket migration is separate. Production updates are applied through
+the Oracle owner-maintenance deployment path after approval; do not run this
+Pi-targeted installer against Oracle. Verify authenticated tools/list and
+desktop_action/desktop_result after the approved upgrade.
 
 ## Alternatives reviewed
 
