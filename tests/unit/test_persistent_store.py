@@ -73,6 +73,8 @@ def test_node_registration_queue_and_approval_lifecycle(tmp_path):
             "client_id": "mcp",
             "user_identity": "owner",
             "requires_approval": True,
+            "approval_reason": "Run a requested task.",
+            "approval_consequences": "Runs the exact command on pi5.",
         }
     )
     assert store.claim_next_task("pi5") is None
@@ -81,6 +83,31 @@ def test_node_registration_queue_and_approval_lifecycle(tmp_path):
     assert task["status"] == "running" and task["approved"] is True
     assert store.finish_task("task-1", {"stdout": "ok", "returncode": 0})
     assert store.get_task("task-1")["status"] == "completed"
+    assert store.get_task("task-1")["approval_reason"] == "Run a requested task."
+
+
+def test_pending_approval_expiry_is_durable_and_prevents_late_approval(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    store = SQLiteStore(str(tmp_path / "approval-expiry.sqlite3"))
+    store.create_task({
+        "task_id": "task-expired", "target_node": "pi5", "operation": "shell",
+        "payload": {"command": "rm disposable-fixture"},
+        "required_scope": "terminal:execute", "client_id": "chatgpt",
+        "user_identity": "owner", "requires_approval": True,
+    })
+    old = (datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat()
+    with store.connect() as db:
+        db.execute("UPDATE tasks SET created_at=? WHERE task_id='task-expired'", (old,))
+    expired = store.expire_pending_approvals(
+        (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+    )
+    assert [item["task_id"] for item in expired] == ["task-expired"]
+    assert store.get_task("task-expired")["status"] == "expired"
+    assert not store.approve_task(
+        "task-expired",
+        expires_after=(datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(),
+    )
 
 
 def test_trusted_execution_flag_is_api_generated_and_persisted(tmp_path):
@@ -125,6 +152,8 @@ def test_existing_task_database_receives_additive_trusted_flag_migration(tmp_pat
     with store.connect() as db:
         columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
     assert "trusted_execution" in columns
+    assert "approval_reason" in columns
+    assert "approval_consequences" in columns
 
 
 def test_expired_task_lease_is_requeued(tmp_path):

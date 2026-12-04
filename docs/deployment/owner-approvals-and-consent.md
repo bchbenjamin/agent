@@ -14,16 +14,14 @@ Terminal execution is a broad permission, not a read-only file sandbox.
 ## Owner approval notifications
 
 An external client never receives tasks:approve or nodes:admin. Its exact
-owner-trusted client policy remains independent of the OAuth checklist.
-The approval bridge polls the canonical Oracle API every 15 seconds and sends
-a Telegram notification to the configured owner chat, using sendMessage only.
-It does not consume bot updates, interfere with the existing Hermes poller,
-automatically approve tasks, or send raw task payloads to Telegram.
-Notifications link to the owner-authenticated approval portal. The portal shows
-the exact task payload; POST requires an authenticated owner session, CSRF,
-same-origin verification and a digest matching the current pending task.
-Reject cancels only that task. GET, link previews and repeated decisions cannot
-execute anything. Pending tasks return an approval URL when configured.
+owner-trusted client policy remains independent of the OAuth checklist. The
+currently prepared v6 approval relay uses the existing Hermes bot and sole
+native poller. It sends a single inline Approve/Reject message per task and
+edits that same message as the decision and execution progress change. It does
+not launch a second Telegram poller or give callback credentials to an agent.
+See “Single-click same-bot approvals” below for callback integrity, restart,
+delivery and rollout details. The owner portal remains available as a separate
+authenticated recovery interface.
 
 ## Oracle production rollout (local owner administrator)
 
@@ -196,21 +194,39 @@ claiming production Telegram direct approval is operational.
 If dedicated-bot validation fails, the installer reports the failed check (credential, bot identity, webhook, or owner private chat) without printing any credential. It does not install an invalid new credential and disables direct callbacks while completing the web approval upgrade. An existing credential file is preserved for owner review. The original Telegram review links remain available. Only a successfully verified dedicated bot is enabled. Re-run the owner-local installer with the correct dedicated credential after starting its private chat; no production service needs to be reinstalled merely to diagnose a bot token.
 
 
-## Same-bot approvals (v5, supersedes the dedicated bot setup above)
+## Single-click same-bot approvals (v6, supersedes previous approval behavior)
 
-No new Telegram bot or token is required. The native gateway remains the sole
-polling client. Its dedicated PTB getUpdates transport is routed through a
-loopback-only relay in the isolated owner authorization service. The relay
-authenticates the existing bot token, obtains genuine Telegram updates itself,
-consumes owner-approval callbacks, and returns all other updates unchanged.
-Consumed callback IDs remain as empty updates so the native PTB offset advances.
-All other Telegram API calls, including media, continue through the original
-adapter. No endpoint accepts caller-supplied Telegram identities or callback
-objects. The model-facing gateway never receives the independent approval
-credential. Callback signatures use an owner-service-only key and the exact
-task digest. Decisions require the verified private sender, original bot
-message ID, unchanged text and markup, and current routine pending state.
-Unknown/critical actions still use the web portal and step-up authentication.
+No new Telegram bot or token is required. The existing native gateway remains
+the sole polling client. Its Telegram `getUpdates` transport is routed through
+a loopback-only relay in the isolated owner authorization service. The relay
+consumes only callback queries on the verified owner's private chat and returns
+all other updates unchanged. Consumed callbacks are returned as empty updates
+so the native poller's offset advances. All other Telegram API calls continue
+through the original adapter. There is no second bot or second poller.
+
+Every pending approval, including critical work, has one Approve and Reject
+button pair on the original Coneale message. There is no TOTP step-up on the
+Telegram callback, no browser approval hop, and no second confirmation. TOTP
+remains available for initial owner login and unrelated account security. The
+callback must match the configured Telegram user and private chat, original
+bot and message ID, unedited message text and markup, exact operation digest,
+signed expiry and a still-pending API task. The digest covers task ID, target,
+operation, exact payload, requester/client identity, required scope, reason,
+consequences and creation time. Callback decisions are atomic and
+replay-resistant; requester clients never receive approval credentials or can
+approve their own work.
+
+After Telegram records the decision, the relay removes the buttons by editing
+that same message, shows execution state, and edits it with the final outcome.
+The decision/outcome state is atomically persisted with restrictive file
+permissions and recovered after service restart. Since Telegram's `sendMessage`
+has no idempotency key, the relay persists an outbox marker before sending; if
+the network fails with an ambiguous delivery result, it will not send a
+duplicate. That exceptional case is marked in sanitized logs and the existing
+owner portal remains the recovery path. No callback credentials or task output
+are logged. A result is described as verified only when the worker supplies a
+bounded verification summary; otherwise the message states that the worker
+reported completion without a separate health probe.
 
 The owner-local installer preserves the existing Telegram bot credential and
 disables the optional second-bot path. It deploys the authorization service
@@ -220,9 +236,12 @@ It backs up the native files and restores them if the new polling transport
 does not become healthy. An upstream adapter update requires a new reviewed
 patch. The owner service sends direct buttons only after successful relay
 polling; if unavailable, existing link-based review remains available.
-No public ingress port or new bot credential is opened.
+No public ingress port or new bot credential is opened. Direct buttons cover
+all valid pending approvals; the authenticated portal is a recovery path and
+does not require fresh TOTP for each decision.
 
-Acceptance: API, MCP and OAuth healthy, owner-controls-v5 health reports
+Acceptance: API, MCP and OAuth healthy, owner-controls-v6 health reports
 same_bot_relay=true and same_bot_polling=true, native gateway active, normal
-conversation and real owner routine callback verified. Until the owner
-performs a real callback, tests establish only simulated approval behavior.
+conversation and real owner approve/reject callback verified. Automated tests
+prove simulated callbacks only; a real Telegram button press remains necessary
+to finish live deployment acceptance.

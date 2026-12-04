@@ -7,6 +7,8 @@ def test_exact_operations_exposed():
     assert set(tool.parameters["properties"]["operation"]["enum"]) == {
         "exec", "shell", "service_status", "service_restart", "owner_maintenance"
     }
+    assert "reason" in tool.parameters["properties"]
+    assert "expected_consequences" in tool.parameters["properties"]
 
 
 @pytest.mark.parametrize("op,payload", [
@@ -35,4 +37,15 @@ def test_invalid_requests_rejected_before_api(monkeypatch, op, payload):
 def test_valid_requests_preserve_api_policy(monkeypatch, op, payload):
     monkeypatch.setattr(module,"_api",lambda method,path,body: {"method":method,"path":path,"body":body})
     result=module.submit_task("pi5",op,payload)
-    assert result["body"]=={"target_node":"pi5","operation":op,"payload":payload}
+    assert result["body"]=={"target_node":"pi5","operation":op,"payload":payload,"reason":None,"expected_consequences":None}
+
+
+def test_approval_context_is_forwarded_by_mcp_for_owner_review(monkeypatch):
+    monkeypatch.setattr(module,"_api",lambda method,path,body: {"method":method,"path":path,"body":body})
+    result=module.submit_task(
+        "pi5", "shell", {"command":"touch /tmp/coneale-fixture"},
+        reason="Create a disposable acceptance fixture.",
+        expected_consequences="Creates one temporary file on pi5.",
+    )
+    assert result["body"]["reason"] == "Create a disposable acceptance fixture."
+    assert result["body"]["expected_consequences"] == "Creates one temporary file on pi5."

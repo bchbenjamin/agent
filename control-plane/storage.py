@@ -87,7 +87,9 @@ class SQLiteStore:
               user_identity TEXT NOT NULL, status TEXT NOT NULL, requires_approval INTEGER NOT NULL,
               approved INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
               result_json TEXT, claimed_at TEXT, completed_at TEXT, error TEXT,
-              trusted_execution INTEGER NOT NULL DEFAULT 0
+              trusted_execution INTEGER NOT NULL DEFAULT 0,
+              approval_reason TEXT NOT NULL DEFAULT '',
+              approval_consequences TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_tasks_queue ON tasks(target_node, status, created_at);
             CREATE TABLE IF NOT EXISTS audit_events (
@@ -115,6 +117,15 @@ class SQLiteStore:
                     # at the same time. Accept only that exact benign race.
                     if "duplicate column name" not in str(exc).lower():
                         raise
+            for column in ("approval_reason", "approval_consequences"):
+                if column not in task_columns:
+                    try:
+                        db.execute(
+                            f"ALTER TABLE tasks ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                        )
+                    except sqlite3.OperationalError as exc:
+                        if "duplicate column name" not in str(exc).lower():
+                            raise
         if self.path != ":memory:" and os.path.exists(self.path):
             os.chmod(self.path, 0o600)
 
@@ -290,8 +301,9 @@ class SQLiteStore:
         with self.connect() as db:
             db.execute(
                 """INSERT INTO tasks(task_id,target_node,operation,payload_json,required_scope,client_id,
-                   user_identity,status,requires_approval,approved,created_at,updated_at,trusted_execution)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   user_identity,status,requires_approval,approved,created_at,updated_at,trusted_execution,
+                   approval_reason,approval_consequences)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     task["task_id"],
                     task["target_node"],
@@ -306,6 +318,8 @@ class SQLiteStore:
                     now,
                     now,
                     int(task.get("trusted_execution", False)),
+                    str(task.get("approval_reason", ""))[:500],
+                    str(task.get("approval_consequences", ""))[:500],
                 ),
             )
 
@@ -324,6 +338,24 @@ class SQLiteStore:
             ).fetchall()
         return [self._task_dict(row) for row in rows]
 
+    def expire_pending_approvals(self, cutoff: str) -> list[dict[str, Any]]:
+        """Atomically expire pending owner decisions older than cutoff."""
+        now = utcnow()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE status='approval_required' AND created_at<=?",
+                (cutoff,),
+            ).fetchall()
+            if rows:
+                db.executemany(
+                    "UPDATE tasks SET status='expired',error='Approval expired before owner decision',updated_at=?,completed_at=? "
+                    "WHERE task_id=? AND status='approval_required'",
+                    [(now, now, row["task_id"]) for row in rows],
+                )
+            db.commit()
+        return [self._task_dict(row) for row in rows]
+
     @staticmethod
     def _task_dict(row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)
@@ -334,11 +366,12 @@ class SQLiteStore:
         d["trusted_execution"] = bool(d.get("trusted_execution", False))
         return d
 
-    def approve_task(self, task_id: str) -> bool:
+    def approve_task(self, task_id: str, expires_after: str | None = None) -> bool:
         with self.connect() as db:
             cur = db.execute(
-                "UPDATE tasks SET approved=1,status=CASE WHEN operation='owner_maintenance' THEN 'owner_action_required' ELSE 'queued' END,updated_at=? WHERE task_id=? AND status='approval_required'",
-                (utcnow(), task_id),
+                "UPDATE tasks SET approved=1,status=CASE WHEN operation='owner_maintenance' THEN 'owner_action_required' ELSE 'queued' END,updated_at=? "
+                "WHERE task_id=? AND status='approval_required' AND (? IS NULL OR created_at>?)",
+                (utcnow(), task_id, expires_after, expires_after),
             )
             return cur.rowcount > 0
 

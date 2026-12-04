@@ -1,64 +1,123 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SameBotRelay, approvalText, approvalButton } from '../src/same-bot-relay.js';
+import { SameBotRelay, approvalButton, parseApprovalCallback, approvalText } from '../src/same-bot-relay.js';
+import { taskDigest } from '../src/approval-bridge.js';
 
-const task={task_id:'task_'+'1'.repeat(24),target_node:'pi5',operation:'exec',client_id:'fixture',created_at:'2026-12-04',status:'approval_required',requires_approval:true,approved:false,approval_level:'routine',payload:{argv:['git','status','--short']}};
-const key='independent-owner-key',bot='fixture-bot',owner='123',botId=456;
-test('actual upstream poll callback is verified; normal updates preserved; exact message required',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'same-bot-fixture-'));
- let relay,server;
+const newTask=()=>({task_id:'task_'+'1'.repeat(24),target_node:'pi5',operation:'shell',client_id:'chatgpt-mcp',user_identity:'owner',required_scope:'terminal:execute',created_at:new Date().toISOString(),status:'approval_required',requires_approval:true,approved:false,approval_level:'critical',approval_reason:'Inspect a harmless deployment fixture.',approval_consequences:'Runs the shown command as the worker account.',payload:{command:'printf coneale-approval-fixture'}});
+const key='owner-service-secret',bot='existing-primary-bot-token',owner='123',botId=456;
+const callback=(task,data=approvalButton(key,task,'a'),overrides={})=>({id:'callback-id',from:{id:123,is_bot:false},message:{message_id:7,chat:{id:123,type:'private'},from:{id:botId,is_bot:true},text:approvalText(task),reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:approvalButton(key,task,'a')},{text:'❌ Reject',callback_data:approvalButton(key,task,'d')}]]},...overrides.message},data,...overrides});
+
+test('single existing bot sends full task context and one expiring, exact-action button pair',async()=>{
+ const task=newTask();
+ const encoded=approvalButton(key,task,'a');
+ assert.ok(Buffer.byteLength(encoded)<=64);
+ assert.deepEqual(parseApprovalCallback(encoded),{intent:'a',task:task.task_id,expiry:Math.floor(Date.parse(task.approval_expires_at||'')/1000)||parseInt(encoded.split(':')[3],36),mac:encoded.split(':')[4]});
+ assert.notEqual(approvalButton(key,task,'a'),approvalButton(key,task,'d'));
+ assert.notEqual(approvalButton(key,{...task,payload:{command:'different'}},'a'),encoded);
+ assert.match(approvalText(task),/Reason:/);assert.match(approvalText(task),/Risk:/);assert.match(approvalText(task),/Expected consequences:/);assert.match(approvalText(task),/Expires:/);
+ assert.doesNotMatch(approvalText(task),/TOTP|authenticator|step.?up|review on web/i);
+});
+
+test('owner callback is acknowledged immediately, recorded once, and edits original message through execution completion',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'coneale-approval-'));
+ let relay,sent,task=newTask(),pending=[task],resolutionCount=0,status='approval_required';const methods=[];
  try{
-  let pending=[task],updates=[],sent,decisions=[],calls=[];
   const bridge={token:key,botToken:bot,chatId:owner,origin:'https://example.test',pending:async()=>pending,
-    resolve:async(id,intent,digest,opts)=>{
-      assert.equal(id,task.task_id);assert.deepEqual(opts,{routineOnly:true});
-      decisions.push(intent);pending=[];return {task_id:id,approved:true,status:'queued'};
-    }};
+   resolve:async(id,intent,digest)=>{
+    assert.equal(methods.at(-1).method,'answerCallbackQuery','Telegram must clear spinner before API work');
+    assert.equal(id,task.task_id);assert.equal(digest,taskDigest(task));resolutionCount++;
+    status=intent==='approve'?'queued':'cancelled';pending=[];
+    return {task_id:id,approved:intent==='approve',status};
+   },status:async()=>({task_id:task.task_id,status,operation:task.operation,exit_code:0})};
   const fetcher=async(url,opts)=>{
-    assert.match(url,/^https:\/\/api\.telegram\.org\/botfixture-bot\//);
-    const method=url.split('/').at(-1),body=JSON.parse(opts.body);calls.push(method);
-    if(method==='sendMessage')sent=body;
-    const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:
-      method==='sendMessage'?{message_id:7,chat:{id:123}}:method==='getUpdates'?updates:true;
-    return {status:200,json:async()=>({ok:true,result})};
+   const method=url.split('/').at(-1),body=JSON.parse(opts.body);methods.push({method,body});
+   const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:method==='sendMessage'?(sent=body,{message_id:7,chat:{id:123}}):method==='getUpdates'?[]:true;
+   return {status:200,ok:true,json:async()=>({ok:true,result})};
   };
-  relay=new SameBotRelay({bridge,stateFile:join(dir,'state.json'),fetcher});
-  await relay.init();
-  assert.equal(calls.includes('getUpdates'),false);
-  await relay.notify();assert.equal(sent,undefined);
-  server=relay.server();
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const endpoint='http://127.0.0.1:'+server.address().port+'/getUpdates';
-  const call=(body,auth='Bearer '+bot)=>fetch(endpoint,{method:'POST',headers:{authorization:auth,'content-type':'application/json'},body:JSON.stringify(body)});
-  assert.equal((await call({timeout:0},'Bearer wrong')).status,403);
-  assert.equal((await call({callback_query:{from:{id:123}}})).status,400);
-  assert.equal(calls.includes('getUpdates'),false);
-  assert.equal((await call({timeout:0})).status,200);await relay.notify();
-  assert.equal(sent.text,approvalText(task));
-  assert.equal(sent.reply_markup.inline_keyboard[0][0].callback_data,approvalButton(key,task,'a'));
-  assert.notEqual(approvalButton(key,task,'a'),approvalButton(bot,task,'a'));
-  const normal={update_id:1,message:{text:'hello'}};
-  const callback={id:'cb',from:{id:123,is_bot:false},message:{message_id:7,chat:{id:123,type:'private'},from:{id:botId,is_bot:true},text:sent.text,reply_markup:sent.reply_markup},data:approvalButton(key,task,'a')};
-  for(const bad of [
-    {...callback,from:{id:124,is_bot:false}},
-    {...callback,message:{...callback.message,message_id:8}},
-    {...callback,message:{...callback.message,text:'wrong text'}},
-    {...callback,message:{...callback.message,reply_markup:{inline_keyboard:[]}}},
-    {...callback,data:approvalButton(bot,task,'a')},
-  ]){
-    updates=[normal,{update_id:2,callback_query:bad}];
-    const res=await call({timeout:0});assert.deepEqual((await res.json()).result,[normal,{update_id:2}]);
-    assert.equal(decisions.length,0);
-  }
-  updates=[normal,{update_id:2,callback_query:callback}];
-  const res=await call({timeout:0});assert.deepEqual((await res.json()).result,[normal,{update_id:2}]);
-  assert.deepEqual(decisions,['approve']);
-  await call({timeout:0});assert.deepEqual(decisions,['approve']);
- }finally{
-   if(server)await new Promise(resolve=>server.close(resolve));
-   await rm(dir,{recursive:true,force:true});
- }
+  relay=new SameBotRelay({bridge,stateFile:join(dir,'state.json'),fetcher});await relay.init();assert.equal(relay.isReady(),false,'bot identity alone is not polling readiness');await relay.poll({timeout:0});assert.equal(relay.isReady(),true);await relay.notify();
+  assert.equal(methods.filter(x=>x.method==='sendMessage').length,1);
+  assert.match(sent.text,/Exact action:/);assert.match(sent.text,/Expected consequences:/);
+  assert.equal(sent.reply_markup.inline_keyboard.length,1);
+  const query=callback(task);
+  await relay.decision(query);assert.equal(resolutionCount,1);assert.equal(status,'queued');
+  assert.equal(methods.find(x=>x.method==='editMessageText').body.message_id,7);
+  assert.match(methods.find(x=>x.method==='editMessageText').body.text,/Status: Executing/);
+  assert.deepEqual(methods.find(x=>x.method==='editMessageText').body.reply_markup,{inline_keyboard:[]});
+  status='completed';await relay.notify();
+  const completion=methods.filter(x=>x.method==='editMessageText').at(-1);
+  assert.equal(completion.body.message_id,7);assert.match(completion.body.text,/Status: Successful/);
+  await relay.decision(query);assert.equal(resolutionCount,1,'replayed buttons cannot repeat approval');
+  const saved=JSON.parse(await readFile(join(dir,'state.json'),'utf8'));
+  assert.equal(saved.records[0][1].status,'completed');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('reject edits the same message and never starts execution; duplicate callback is inert',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'coneale-approval-reject-flow-'));
+ try{
+  const task=newTask();let status='approval_required',approved=false,sends=0,cancels=0;const methods=[];
+  const bridge={token:key,botToken:bot,chatId:owner,origin:'https://example.test',pending:async()=>status==='approval_required'?[task]:[],
+   resolve:async(id,intent)=>{if(intent==='deny'){cancels++;status='cancelled';return {task_id:id,status,approved:false};}approved=true;return {task_id:id,status:'queued',approved:true};},
+   status:async()=>({task_id:task.task_id,status,operation:task.operation})};
+  const fetcher=async(url,opts)=>{const method=url.split('/').at(-1),body=JSON.parse(opts.body);methods.push({method,body});
+   const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:method==='sendMessage'?(sends++,{message_id:7,chat:{id:123}}):true;
+   return {status:200,json:async()=>({ok:true,result})};};
+  const relay=new SameBotRelay({bridge,stateFile:join(dir,'state.json'),fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
+  const taskMessage=callback(task,approvalButton(key,task,'d'));
+  await relay.decision(taskMessage);assert.equal(cancels,1);assert.equal(approved,false);assert.equal(status,'cancelled');
+  const edited=methods.filter(x=>x.method==='editMessageText').at(-1);
+  assert.equal(edited.body.message_id,7);assert.match(edited.body.text,/Status: Rejected by Owner/);
+  assert.deepEqual(edited.body.reply_markup,{inline_keyboard:[]});
+  await relay.decision(taskMessage);assert.equal(cancels,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('uncertain sendMessage is recorded durably and never duplicated after restart',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'coneale-approval-outbox-'));
+ try{
+  const task=newTask(),file=join(dir,'state.json');let sends=0;
+  const bridge={token:key,botToken:bot,chatId:owner,origin:'https://example.test',pending:async()=>[task],status:async()=>({status:'approval_required'})};
+  const fetcher=async(url,opts)=>{const method=url.split('/').at(-1);const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:method==='sendMessage'?(sends++,null):true;
+   if(method==='sendMessage')throw new Error('connection dropped after request');
+   return {status:200,json:async()=>({ok:true,result})};};
+  let relay=new SameBotRelay({bridge,stateFile:file,fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
+  assert.equal(sends,1);assert.equal(relay.sent.get(task.task_id).status,'notification_uncertain');
+  const saved=JSON.parse(await readFile(file,'utf8'));assert.equal(saved.records[0][1].messageId,0);
+  relay=new SameBotRelay({bridge,stateFile:file,fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();assert.equal(sends,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('unauthorized accounts, groups, forged action, edited message and expired buttons never resolve',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'coneale-approval-reject-'));
+ try{
+  const task=newTask();let calls=0;const methods=[];
+  const bridge={token:key,botToken:bot,chatId:owner,origin:'https://example.test',pending:async()=>[task],resolve:async()=>{calls++;return {task_id:task.task_id,approved:true,status:'queued'};},status:async()=>({status:'approval_required'})};
+  const fetcher=async(url,opts)=>{const method=url.split('/').at(-1);methods.push(method);const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:true;return {status:200,json:async()=>({ok:true,result})};};
+  const relay=new SameBotRelay({bridge,stateFile:join(dir,'state.json'),fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
+  const base=callback(task);
+  await relay.decision({...base,from:{id:124,is_bot:false}});
+  await relay.decision({...base,message:{...base.message,chat:{id:123,type:'group'}}});
+  await relay.decision({...base,message:{...base.message,text:'tampered'}});
+  await relay.decision({...base,data:approvalButton('wrong-key',task,'a')});
+  const expiredData=approvalButton(key,task,'a',Math.floor(Date.now()/1000)-1);
+  await relay.decision({...base,data:expiredData});
+  assert.equal(calls,0);assert.ok(methods.filter(m=>m==='answerCallbackQuery').length>=5);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('restart migrates an existing bot message in place and does not send a duplicate',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'coneale-approval-migrate-'));
+ try{
+  const task=newTask();let sends=0,edits=0;const file=join(dir,'state.json');
+  const oldKeyTag=(await import('node:crypto')).createHmac('sha256',key).update('same-bot-state-v1').digest('hex');
+  const oldTaskDigest=taskDigest(task);
+  await (await import('node:fs/promises')).writeFile(file,JSON.stringify({keyTag:oldKeyTag,records:[[task.task_id,{messageId:42,digest:oldTaskDigest}]]}),{mode:0o600});
+  const bridge={token:key,botToken:bot,chatId:owner,origin:'https://example.test',pending:async()=>[task],status:async()=>({status:'approval_required'})};
+  const fetcher=async(url,opts)=>{const method=url.split('/').at(-1);const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:method==='sendMessage'?(sends++,{message_id:43,chat:{id:123}}):method==='editMessageText'?(edits++,{message_id:42,chat:{id:123}}):true;return {status:200,json:async()=>({ok:true,result})};};
+  const relay=new SameBotRelay({bridge,stateFile:file,fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
+  assert.equal(sends,0);assert.equal(edits,1);assert.equal(relay.sent.get(task.task_id).messageId,42);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });

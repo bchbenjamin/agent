@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes, scryptSync, createHash, createHmac } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, scryptSync, createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -18,7 +18,8 @@ let privateBase;
 let testIntrospectionId;
 let testIntrospectionSecret;
 let approvalApi;
-const approvalTask={task_id:'task_'+'1'.repeat(24),target_node:'pi5',operation:'exec',client_id:'oauth-fixture',created_at:'2026-12-03',status:'approval_required',requires_approval:true,approved:false,approval_level:'routine',payload:{argv:['echo','<script>fixture</script>']}};
+const approvalExpiry=new Date(Date.now()+15*60*1000).toISOString();
+const approvalTask={task_id:'task_'+'1'.repeat(24),target_node:'pi5',operation:'exec',client_id:'oauth-fixture',user_identity:'owner-fixture',required_scope:'terminal:execute',approval_reason:'Run the requested task.',approval_consequences:'Executes the exact argv on pi5.',created_at:new Date().toISOString(),approval_expires_at:approvalExpiry,status:'approval_required',requires_approval:true,approved:false,approval_level:'routine',payload:{argv:['echo','<script>fixture</script>']}};
 const criticalTask={...approvalTask,task_id:'task_'+'2'.repeat(24),approval_level:'critical',payload:{argv:['rm','fixture']}};
 const criticalSecond={...criticalTask,task_id:'task_'+'3'.repeat(24)};
 const criticalThird={...criticalTask,task_id:'task_'+'4'.repeat(24)};
@@ -421,8 +422,9 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
   const digest=html.match(/name="digest" value="([a-f0-9]+)"/)?.[1];
   assert.ok(csrf&&digest&&html.includes('&lt;script&gt;fixture&lt;/script&gt;'));
   assert.match(html,/not approved yet/);
-  assert.match(html,/Routine — authenticated session is sufficient/);
-  assert.doesNotMatch(html,/name="stepup"/);
+  assert.match(html,/Reason: Run the requested task/);
+  assert.match(html,/Expected consequences:/);
+  assert.doesNotMatch(html,/authenticator code|name=\"stepup\"|one-time-code/i);
   const secondPage=await call(path+query);
   assert.equal(csrfOf(await secondPage.text()),csrf,'opening another review must not invalidate the original');
   assert.equal(decisions.length,0);
@@ -441,33 +443,17 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
   response=await call(path+'/resolve',decision);
   assert.ok([403,409].includes(response.status));
   assert.equal(decisions.length,1);
-  const criticalPage=await call(path+'?task='+criticalTask.task_id+'&intent=approve');
-  const criticalHtml=await criticalPage.text();
-  assert.match(criticalHtml,/Fresh authenticator code/);
-  const criticalDecision={task:criticalTask.task_id,intent:'approve',csrf:csrfOf(criticalHtml),digest:criticalHtml.match(/name="digest" value="([a-f0-9]+)"/)[1]};
-  const missingStepup=await call(path+'/resolve',criticalDecision);
-  assert.equal(missingStepup.status,403);
-  assert.match(await missingStepup.text(),/fresh authenticator code/);
-  assert.equal(decisions.length,1);
-  assert.equal((await call(path+'/resolve',{...criticalDecision,intent:'deny'})).status,200);
-  assert.equal(decisions.length,2);
-  const decisionFor=async task=>{
-    const page=await call(path+'?task='+task.task_id+'&intent=approve'),html=await page.text();
-    return {task:task.task_id,intent:'approve',csrf:csrfOf(html),digest:html.match(/name="digest" value="([a-f0-9]+)"/)[1]};
-  };
-  const buffer=Buffer.alloc(8);
-  buffer.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
-  const hash=createHmac('sha1',Buffer.from('12345678901234567890')).update(buffer).digest();
-  const code=String((hash.readUInt32BE(hash.at(-1)&15)&0x7fffffff)%1000000).padStart(6,'0');
-  const second=await decisionFor(criticalSecond);
-  const confirmed=await call(path+'/resolve',{...second,stepup:code});
-  assert.equal(confirmed.status,200,await confirmed.clone().text());
-  assert.equal(decisions.length,3);
-  const third=await decisionFor(criticalThird);
-  assert.equal((await call(path+'/resolve',{...third,stepup:code})).status,403);
-  assert.equal(decisions.length,3);
-  assert.equal((await call(path+'/resolve',{...third,intent:'deny'})).status,200);
-  assert.equal(decisions.length,4);
-  assert.equal((await call(path+'/logout',{csrf:third.csrf})).status,303);
+
+  let logoutCsrf=csrf;
+  for (const [task,intent] of [[criticalTask,'approve'],[criticalSecond,'approve'],[criticalThird,'deny']]) {
+    const page=await call(path+'?task='+task.task_id+'&intent='+intent);
+    const criticalHtml=await page.text();
+    const criticalDecision={task:task.task_id,intent,csrf:csrfOf(criticalHtml),digest:criticalHtml.match(/name=\"digest\" value=\"([a-f0-9]+)\"/)[1]};
+    assert.doesNotMatch(criticalHtml,/authenticator code|name=\"stepup\"|one-time-code/i);
+    const confirmed=await call(path+'/resolve',criticalDecision);
+    assert.equal(confirmed.status,200,await confirmed.clone().text());
+    assert.equal(decisions.length,task===criticalTask?2:task===criticalSecond?3:4);
+  }
+  assert.equal((await call(path+'/logout',{csrf:logoutCsrf})).status,303);
   assert.match(await (await call(path)).text(),/Verify your identity/);
 });

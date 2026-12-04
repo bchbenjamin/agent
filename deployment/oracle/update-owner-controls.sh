@@ -43,7 +43,7 @@ api_files=(
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
 )
-auth_files=(approval-bridge.js telegram-approval-bot.js same-bot-relay.js interaction-ui.js policy.js server.js)
+auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]
@@ -122,7 +122,7 @@ if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; the
  firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
 fi
 echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
-paths=("$authenv" "$apienv" "$approvalfile" "$botfile")
+paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /var/lib/hermes-auth/same-bot-approvals.json)
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done
 for p in "${paths[@]}"; do
@@ -279,7 +279,7 @@ update(sys.argv[1],{
  "PAI_APPROVAL_TOKEN_FILE":"/etc/hermes-auth/approval-api-token",
  "PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE":"/etc/hermes-auth/approval-telegram-token",
  "PAI_APPROVAL_TELEGRAM_OWNER_CHAT":sys.argv[3],
- "PAI_APPROVAL_STATE_FILE":"/var/lib/hermes-auth/approval-notifications.json",
+ "PAI_APPROVAL_STATE_FILE":"",
  "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"",
  "PAI_SAME_BOT_APPROVALS":"1",
 })
@@ -309,7 +309,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v5 && probe_portal private && probe_portal public; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v6 && probe_portal private && probe_portal public; then
   healthy=1; break
  fi
  sleep 2
@@ -318,7 +318,7 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v5 || true
+  probe_auth_health owner-controls-v6 || true
   probe_portal private || true
   probe_portal public || true
   false
