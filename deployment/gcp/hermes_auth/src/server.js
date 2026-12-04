@@ -1,6 +1,7 @@
 import Koa from 'koa';
 import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
 import { TelegramApprovalBot, routineNoticeEligible } from './telegram-approval-bot.js';
+import { SameBotRelay } from './same-bot-relay.js';
 import Router from '@koa/router';
 import bodyParser from 'koa-bodyparser';
 import mount from 'koa-mount';
@@ -442,7 +443,7 @@ if(approvalBridge?.botToken && approvalBridge?.chatId){
   }).catch(()=>console.warn(JSON.stringify({event:'approval_notification_state_unavailable'})));
 }
 // Direct callbacks are optional and use an independently configured bot.
-if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE){
+if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_SAME_BOT_APPROVALS!=='1'&&process.env.PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE){
   void (async()=>{
     const bot=new TelegramApprovalBot({
       token:(await readFile(process.env.PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE,'utf8')).trim(),
@@ -455,6 +456,21 @@ if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_ROUTINE_APP
     const timer=setInterval(poll,5000);timer.unref();void poll();
     console.log(JSON.stringify({event:'routine_approval_bot_ready'}));
   })().catch(()=>console.warn(JSON.stringify({event:'routine_approval_bot_unavailable'})));
+}
+// Local getUpdates relay only: do not mount it on the public OAuth router.
+let sameBotRelay=null;
+if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_SAME_BOT_APPROVALS==='1'){
+  void (async()=>{
+    const relay=new SameBotRelay({bridge:approvalBridge,stateFile:'/var/lib/hermes-auth/same-bot-approvals.json'});
+    await relay.init();
+    const listener=relay.server();
+    await new Promise((resolve,reject)=>listener.once('error',reject).listen(18085,'127.0.0.1',resolve));
+    sameBotRelay=relay;
+    approvalBridge.shouldNotify=t=>!relay.isReady()||!routineNoticeEligible(t);
+    const tick=()=>relay.notify().catch(()=>console.warn(JSON.stringify({event:'same_bot_notice_retry'})));
+    const timer=setInterval(tick,5000);timer.unref();void tick();
+    console.log(JSON.stringify({event:'same_bot_approval_relay_ready'}));
+  })().catch(()=>console.warn(JSON.stringify({event:'same_bot_approval_relay_unavailable'})));
 }
 metadataRouter.get('/.well-known/oauth-protected-resource/pi/mcp/mcp', (ctx) => {
   ctx.body = { resource, authorization_servers: [issuer], scopes_supported: PUBLIC_SCOPES, bearer_methods_supported: ['header'] };
@@ -476,7 +492,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v4' }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v5',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady() }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());
