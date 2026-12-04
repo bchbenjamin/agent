@@ -30,6 +30,7 @@ cmp -s "$stage/deployment/gcp/hermes_auth/package-lock.json" "$auth/package-lock
   echo 'OAuth dependency lockfile differs. Stop and review the release dependency changes.' >&2; exit 1;
 }
 api_files=(
+ control-plane/config.py
  control-plane/approval_policy.py
  control-plane/authorization/scopes.py
  control-plane/execution_placement.py

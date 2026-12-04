@@ -30,3 +30,10 @@ def test_approval_bridge_reuses_protected_existing_telegram_configuration():
     assert "stat.S_IMODE(st.st_mode)&0o077" in installer
     assert "getChat" in installer
     assert "getUpdates" not in installer
+
+
+def test_owner_controls_installer_copies_runtime_config_imported_by_mcp():
+    installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
+    mcp = (ROOT / "pai_mcp/server.py").read_text()
+    assert "from control_plane.config import api_base_url" in mcp
+    assert "control-plane/config.py" in installer
