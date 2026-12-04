@@ -1,7 +1,7 @@
 // The existing Hermes bot is the sole Telegram poller. Only a verified owner
 // callback from its private chat can resolve a task; models never receive the
 // callback MAC or the owner approval credential.
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -61,7 +61,7 @@ export class SameBotRelay {
   constructor({bridge,stateFile,fetcher=fetch}){
     if(!bridge?.token||!bridge?.botToken||!bridge?.chatId||!stateFile)throw new Error('Missing relay configuration');
     Object.assign(this,{bridge,stateFile,fetcher});
-    this.owner=String(bridge.chatId);this.botId=null;this.sent=new Map();this.busy=false;this.polling=false;this.inFlight=new Set();this.nextAttempt=0;this.lastPoll=0;
+    this.owner=String(bridge.chatId);this.botId=null;this.sent=new Map();this.busy=false;this.polling=false;this.inFlight=new Set();this.nextAttempt=0;this.lastPoll=0;this.persistTail=Promise.resolve();
   }
   async telegram(method,body,timeout=15000){
     const response=await this.fetcher('https://api.telegram.org/bot'+this.bridge.botToken+'/'+method,{
@@ -106,13 +106,19 @@ export class SameBotRelay {
     try{return Buffer.byteLength(approvalText(task),'utf8')<=3900&&Buffer.byteLength(JSON.stringify(task.payload),'utf8')<=2500;}catch{return false;}
   }
   async persist(){
-    const tmp=this.stateFile+'.tmp';
-    const file=await open(tmp,'w',0o600);
-    try{await file.writeFile(JSON.stringify({keyTag:this.keyTag(),records:[...this.sent]}));await file.sync();}
-    finally{await file.close();}
-    await rename(tmp,this.stateFile);
-    const dir=await open(dirname(this.stateFile),'r');
-    try{await dir.sync();}finally{await dir.close();}
+    const snapshot=JSON.stringify({keyTag:this.keyTag(),records:[...this.sent]});
+    const write=async()=>{
+      const tmp=this.stateFile+'.'+randomUUID()+'.tmp';
+      const file=await open(tmp,'wx',0o600);
+      try{await file.writeFile(snapshot);await file.sync();}
+      finally{await file.close();}
+      await rename(tmp,this.stateFile);
+      const dir=await open(dirname(this.stateFile),'r');
+      try{await dir.sync();}finally{await dir.close();}
+    };
+    const pending=this.persistTail.then(write,write);
+    this.persistTail=pending.catch(()=>{});
+    await pending;
   }
   markup(task){return {inline_keyboard:[[
     {text:'✅ Approve',callback_data:approvalButton(this.bridge.token,task,'a')},
