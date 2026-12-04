@@ -1,5 +1,6 @@
 import Koa from 'koa';
 import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
+import { TelegramApprovalBot, routineNoticeEligible } from './telegram-approval-bot.js';
 import Router from '@koa/router';
 import bodyParser from 'koa-bodyparser';
 import mount from 'koa-mount';
@@ -21,10 +22,19 @@ if (new URL(issuer).pathname !== '/pi') throw new Error('OIDC_ISSUER must use th
 const keyset = JSON.parse(await readFile(process.env.OIDC_JWKS_FILE || '/var/lib/hermes-auth/oidc-jwks.json','utf8'));
 if (!Array.isArray(keyset.keys) || !keyset.keys.some((key) => key.d && key.use === 'sig')) throw new Error('OIDC signing keyset is invalid');
 const testMode = process.env.NODE_ENV === 'test';
+// This in-memory replay fixture is used only in NODE_ENV=test. Production
+// continues to use the existing atomic PostgreSQL TOTP replay check.
+const fixtureTotpCounters=new Map();
 const db = testMode ? {
-  query: async (sql) => sql.includes('hermes_auth_limits')
-    ? ({ rows: [{ attempts: 1 }], rowCount: 1 })
-    : ({ rows: [], rowCount: 0 }),
+  query: async (sql,params=[]) => {
+    if(sql.includes('hermes_auth_limits'))return {rows:[{attempts:1}],rowCount:1};
+    if(sql.includes('INSERT INTO hermes_totp_replay')){
+      const [owner,counter]=params;
+      if((fixtureTotpCounters.get(owner)??-1)>=counter)return {rows:[],rowCount:0};
+      fixtureTotpCounters.set(owner,counter);return {rows:[{owner_id:owner}],rowCount:1};
+    }
+    return {rows:[],rowCount:0};
+  },
 } : getPool(process.env.HERMES_AUTH_DATABASE_URL);
 if (testMode) setAuthDatabaseForTests(db);
 
@@ -273,6 +283,12 @@ function adminActive(ctx) {
   const expiry=Number(ctx.cookies.get(ADMIN_COOKIE,{signed:true}));
   return Number.isFinite(expiry) && expiry>Date.now() && expiry<=Date.now()+600000;
 }
+const APPROVAL_COOKIE='__Host-hermes-approval-session';
+const APPROVAL_SESSION_MS=8*60*60*1000;
+function approvalActive(ctx) {
+  const expiry=Number(ctx.cookies.get(APPROVAL_COOKIE,{signed:true}));
+  return adminActive(ctx)||(Number.isFinite(expiry)&&expiry>Date.now()&&expiry<=Date.now()+APPROVAL_SESSION_MS);
+}
 function sameOrigin(ctx) { return ctx.get('origin')===new URL(issuer).origin; }
 function ownerPage(ctx, options) { return interactionPage(ctx,{...options,ownerControls:true}); }
 function ownerCsrfMatches(ctx,value) { return csrfMatches(ctx,value,OWNER_CSRF_COOKIE); }
@@ -285,7 +301,8 @@ function approvalFailure(ctx,reason,selected,status=403) {
     session:'Your owner session expired. Sign in again, then review the exact task.',
     invalid:'The approval selection was incomplete. Reopen the approval queue.',
     unresolved:'The task could not be confirmed as resolved. Reopen the queue and check its current state before deciding again.',
-    unavailable:'The approval service is temporarily unavailable.'
+    unavailable:'The approval service is temporarily unavailable.',
+    stepup:'This critical operation requires a fresh authenticator code. Open the review and enter a new code before approving.'
   };
   const link=selected?approvalPath(selected.task,selected.intent):'/pi/auth/approvals';
   return ownerPage(ctx,{title:'Decision not confirmed',subtitle:'No approval success was confirmed.',status,body:'<p class="error" role="alert">'+escapeHtml(messages[reason]||messages.unresolved)+'</p><p><a href="'+escapeHtml(link)+'">Open a fresh review</a></p>'});
@@ -358,17 +375,19 @@ function approvalLogin(ctx, selected, error='', status=200) {
 router.get('/auth/approvals',async ctx=>{
   const selected=selection(ctx.query);
   if(!approvalBridge)return approvalFailure(ctx,'unavailable',selected,503);
-  if(!adminActive(ctx))return approvalLogin(ctx,selected);
+  if(!approvalActive(ctx))return approvalLogin(ctx,selected);
   let tasks;
   try{tasks=await approvalBridge.pending();}catch{return approvalFailure(ctx,'unavailable',selected,503);}
   if(selected) tasks=tasks.filter(t=>t.task_id===selected.task);
   const cards=tasks.map(t=>{
     const id=escapeHtml(t.task_id), payload=escapeHtml(JSON.stringify(t.payload,null,2));
     const hidden='<input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="task" value="'+id+'"><input type="hidden" name="digest" value="'+taskDigest(t)+'">';
-    const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'"><button type="submit" class="'+style+'">'+label+'</button></form>';
-    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p><strong>Awaiting your decision — not approved yet.</strong></p><p>Review the entire payload before deciding. '+(t.operation==='owner_maintenance'?'Approval records permission for the local administrator to deploy the reviewed release; it does not execute a command.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
+    const critical=t.approval_level!=='routine';
+    const stepup='<div class="field"><label>Fresh authenticator code (critical approval)</label><input name="stepup" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>';
+    const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'">'+(critical&&intent==='approve'?stepup:'')+'<button type="submit" class="'+style+'">'+label+'</button></form>';
+    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p><strong>Awaiting your decision — not approved yet.</strong></p><p>Approval level: '+(critical?'Critical — fresh authenticator code to approve':'Routine — authenticated session is sufficient')+'</p><p>Review the entire payload before deciding. '+(t.operation==='owner_maintenance'?'Approval records permission for the local administrator to deploy the reviewed release; it does not execute a command.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
   }).join('');
-  ownerPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p>'});
+  ownerPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p><form method="post" action="/pi/auth/approvals/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button type="submit" class="secondary">Sign out of owner approvals</button></form>'});
 });
 router.post('/auth/approvals/login',async ctx=>{
   const selected=selection(ctx.request.body);
@@ -378,24 +397,41 @@ router.post('/auth/approvals/login',async ctx=>{
   const owner=await authenticateOwner(ctx.request.body?.method,ctx.request.body?.email,ctx.request.body?.credential,requestId(ctx));
   if(!owner)return approvalLogin(ctx,selected,'Invalid credentials or too many attempts.',401);
   await recordOwnerLogin(owner,requestId(ctx));
-  ctx.cookies.set(ADMIN_COOKIE,String(Date.now()+600000),{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:600000});
+  ctx.cookies.set(APPROVAL_COOKIE,String(Date.now()+APPROVAL_SESSION_MS),{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:APPROVAL_SESSION_MS});
   ctx.redirect(selected?approvalPath(selected.task,selected.intent):'/pi/auth/approvals');ctx.status=303;
 });
 router.post('/auth/approvals/resolve',async ctx=>{
   const selected=selection(ctx.request.body);
   if(!approvalBridge)return approvalFailure(ctx,'unavailable',selected,503);
   if(!sameOrigin(ctx))return approvalFailure(ctx,'origin',selected);
-  if(!adminActive(ctx))return approvalFailure(ctx,'session',selected);
+  if(!approvalActive(ctx))return approvalFailure(ctx,'session',selected);
   if(!ownerCsrfMatches(ctx,ctx.request.body?.csrf))return approvalFailure(ctx,'csrf',selected);
   if(!selected)return approvalFailure(ctx,'invalid',selected,400);
+  let task;
+  try {task=(await approvalBridge.pending()).find(t=>t.task_id===selected.task);}catch{return approvalFailure(ctx,'unavailable',selected,503);}
+  if(!task||taskDigest(task)!==ctx.request.body?.digest)return approvalFailure(ctx,'unresolved',selected,409);
+  const critical=task.approval_level!=='routine';
+  let criticalAuthenticated=false;
+  if(critical&&selected.intent==='approve'){
+    const owner=await authenticateOwner('totp',null,ctx.request.body?.stepup,requestId(ctx));
+    if(!owner)return approvalFailure(ctx,'stepup',selected);
+    await recordOwnerLogin(owner,requestId(ctx));
+    criticalAuthenticated=true;
+  }
   let result;
-  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest);}catch{return approvalFailure(ctx,'unresolved',selected,409);}
+  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest,{criticalAuthenticated});}catch{return approvalFailure(ctx,'unresolved',selected,409);}
   const confirmed=result?.task_id===selected.task && (selected.intent==='approve'
     ? result.approved===true && ['queued','running','completed','failed','owner_action_required'].includes(result.status)
     : result.status==='cancelled');
   if(!confirmed)return approvalFailure(ctx,'unresolved',selected,409);
   console.log(JSON.stringify({event:'owner_approval_recorded',task:selected.task,intent:selected.intent,status:result.status,request_id:requestId(ctx)}));
   ownerPage(ctx,{title:'Decision recorded',subtitle:selected.intent==='approve'?'Approval recorded by the control plane. Execution is separate.':'Rejection recorded by the control plane.',body:'<p>Task: '+escapeHtml(selected.task)+'</p><p>Status: '+escapeHtml(String(result.status))+'</p>'+(result.approval_message?'<p>'+escapeHtml(result.approval_message)+'</p>':'')+(result.operation==='owner_maintenance'&&result.payload?.release?'<p>Reviewed release: <code>'+escapeHtml(result.payload.release)+'</code></p>':'')+'<p><a href="/pi/auth/approvals">Return to approvals</a></p>'});
+});
+
+router.post('/auth/approvals/logout',ctx=>{
+  if(!sameOrigin(ctx)||!approvalActive(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf))return approvalFailure(ctx,'session',null);
+  for(const cookie of [APPROVAL_COOKIE,ADMIN_COOKIE])ctx.cookies.set(cookie,null,{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/'});
+  ctx.redirect('/pi/auth/approvals');ctx.status=303;
 });
 if(approvalBridge?.botToken && approvalBridge?.chatId){
   // A notification-state error must not take the OAuth server offline.
@@ -404,6 +440,21 @@ if(approvalBridge?.botToken && approvalBridge?.chatId){
     const timer=setInterval(poll,15000);timer.unref();
     void poll();
   }).catch(()=>console.warn(JSON.stringify({event:'approval_notification_state_unavailable'})));
+}
+// Direct callbacks are optional and use an independently configured bot.
+if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE){
+  void (async()=>{
+    const bot=new TelegramApprovalBot({
+      token:(await readFile(process.env.PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE,'utf8')).trim(),
+      primaryToken:approvalBridge.botToken,ownerId:approvalBridge.chatId,bridge:approvalBridge,
+      stateFile:'/var/lib/hermes-auth/routine-approval-bot.json',
+    });
+    await bot.init();
+    approvalBridge.shouldNotify=t=>!routineNoticeEligible(t);
+    const poll=()=>bot.tick().then(()=>{approvalBridge.shouldNotify=t=>!routineNoticeEligible(t);}).catch(()=>{approvalBridge.shouldNotify=()=>true;console.warn(JSON.stringify({event:'routine_approval_bot_retry'}));});
+    const timer=setInterval(poll,5000);timer.unref();void poll();
+    console.log(JSON.stringify({event:'routine_approval_bot_ready'}));
+  })().catch(()=>console.warn(JSON.stringify({event:'routine_approval_bot_unavailable'})));
 }
 metadataRouter.get('/.well-known/oauth-protected-resource/pi/mcp/mcp', (ctx) => {
   ctx.body = { resource, authorization_servers: [issuer], scopes_supported: PUBLIC_SCOPES, bearer_methods_supported: ['header'] };
@@ -425,7 +476,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v3' }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v4' }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());

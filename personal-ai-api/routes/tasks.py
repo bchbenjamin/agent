@@ -14,6 +14,7 @@ from control_plane.authorization.scopes import (
     is_trusted_execution_client,
 )
 from control_plane.storage import get_store
+from control_plane.approval_policy import approval_level
 from control_plane.owner_maintenance import OPERATION, APPROVED_STATUS, validate_request, owner_message
 from control_plane.execution_placement import is_control_plane_node, is_control_plane_node_id, PLACEMENT_ERROR, online_execution_nodes, NO_WORKERS
 
@@ -58,6 +59,7 @@ def _approval_metadata(task: dict) -> dict:
     if task.get("status") != "approval_required":
         return task
     task = dict(task)
+    task["approval_level"] = approval_level(task)
     origin = os.environ.get("PAI_OWNER_APPROVAL_URL", "").rstrip("/")
     task["owner_action_required"] = True
     if origin:
@@ -165,7 +167,7 @@ def list_pending_approval(
 ):
     if client["client_type"] == "external-brain":
         raise HTTPException(403, "External-brain clients cannot approve tasks")
-    return {"tasks": get_store().list_pending_approval(limit)}
+    return {"tasks": [_approval_metadata(task) for task in get_store().list_pending_approval(limit)]}
 
 
 @router.get("/tasks/{task_id}")

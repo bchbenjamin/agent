@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApprovalBridge, notice, approvalPath, taskDigest } from '../src/approval-bridge.js';
-const task={task_id:'task_'+ 'a'.repeat(24),target_node:'pi5',operation:'exec',payload:{argv:['rm','fixture']},client_id:'oauth-test',created_at:'2026-12-03',status:'approval_required',requires_approval:true,approved:false};
+const task={task_id:'task_'+ 'a'.repeat(24),target_node:'pi5',operation:'exec',payload:{argv:['rm','fixture']},client_id:'oauth-test',created_at:'2026-12-03',status:'approval_required',requires_approval:true,approved:false,approval_level:'critical'};
 const config={token:'fixture',botToken:'fixture',chatId:'1',origin:'https://example.test'};
 const ok=data=>({ok:true,json:async()=>data});
 test('notification has scoped review links and excludes command payload',()=>{
@@ -22,7 +22,10 @@ test('no mutation until explicit resolve, task digest and state verified',async(
  await assert.rejects(bridge.resolve(task.task_id,'approve','wrong'));
  await assert.rejects(bridge.resolve(task.task_id,'approve-all',taskDigest(task)));
  assert.equal(calls.filter(c=>c[1]==='POST').length,0);
- assert.equal((await bridge.resolve(task.task_id,'approve',taskDigest(task))).status,'queued');
+ await assert.rejects(bridge.resolve(task.task_id,'approve',taskDigest(task)));
+ await assert.rejects(bridge.resolve(task.task_id,'approve',taskDigest(task),{routineOnly:true,criticalAuthenticated:true}));
+ assert.equal(calls.filter(c=>c[1]==='POST').length,0);
+ assert.equal((await bridge.resolve(task.task_id,'approve',taskDigest(task),{criticalAuthenticated:true})).status,'queued');
  assert.match(calls.at(-1)[0],/\/approve$/);
  pending=[];
  await assert.rejects(bridge.resolve(task.task_id,'deny',taskDigest(task)));
