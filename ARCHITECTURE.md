@@ -17,21 +17,22 @@ Layer 1 — AI Gateway: https://ai.bchbenjamin.in
 - Authenticates inference clients only.
 - No access to Personal AI API, personal files, nodes, databases or memory.
 
-Layer 2 — Personal AI:
-- https://hermes.bchbenjamin.in — Morphic chat UI.
-- https://ai.bchbenjamin.in/_ingress/http/api — outbound Pi connector relay for the Hermes API and Personal AI control plane.
-- https://ai.bchbenjamin.in/_ingress/http/mcp/mcp — authenticated MCP adapter relay.
-- Hermes is the agent runtime and shared context/memory layer.
-- Pi 5 is the primary node; Simular Box is auxiliary; Redmi is staged.
+Layer 2 — Coneale Personal AI (product identity; upstream Hermes Agent runtime retained):
+- `https://hermes.bchbenjamin.in` remains the existing frontend compatibility hostname; new Coneale DNS names are not active yet.
+- `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp` remains the externally registered authenticated MCP URL.
+- Oracle `hermes-network-vnic` (`10.0.1.42`) is authoritative for orchestration, API/MCP, OAuth and persistent task/context state.
+- Oracle Beeper `10.0.1.212` is a separate integration host reached over the private VCN, not through the Pi.
+- The Pi (`100.73.46.31`) is an optional execution worker with the existing Wayland desktop, browser profile, hardware telemetry and KDE Connect.
+- GCP remains the independent public relay and inference gateway. Personal context credentials are not sent to the inference-only gateway.
 
 ## 3. Control plane and MCP
 
-The FastAPI service runs as pai-api and authenticates clients, checks scopes, creates tasks, manages approvals, records audit events and exposes indexed context. On the Raspberry Pi, SQLite is at `/var/lib/pai-api/control-plane.sqlite3` on the microSD root filesystem; the external SSD is optional and not required. After Oracle cutover, Oracle's boot volume is the single-writer database location. The pai-mcp and pai-agent accounts cannot read the database file. The separate indexer client reads approved user files and submits documents with a context:write-only token.
+The FastAPI service runs as pai-api and authenticates clients, checks scopes, creates tasks, manages approvals, records audit events and exposes indexed context. After the Oracle cutover, the single-writer SQLite database is `/var/lib/pai-api/control-plane.sqlite3` on the Oracle boot volume, owned by `pai-api` with mode 0600. The Raspberry Pi is a worker and its microSD-backed local state is separate; its external SSD remains optional. The `pai-mcp` identity cannot read the control-plane database. The separate indexer client reads approved user files and submits documents with a context:write-only token.
 
-The MCP server uses the official Python MCP SDK. It is a protocol adapter only:
+The MCP server uses the official Python MCP SDK and exposes owner-scoped device tools:
 - Each HTTP MCP request must carry an API-issued Bearer token.
 - The adapter validates and forwards that same token to the Personal AI API.
-- It does not implement a second authorization policy or execute commands locally.
+- It forwards authorized tasks to registered node agents; it does not execute device commands on the controller itself.
 - stdio mode uses a client-scoped token from its environment.
 
 ## 4. Node agent execution model
@@ -46,8 +47,10 @@ Each managed node runs a dedicated unprivileged pai-agent daemon.
 7. Results are first persisted under /var/lib/pai-agent/pending-results, then returned to the API. The spool retries after API restarts.
 8. Audit summaries are recorded without logging command output.
 
-## 5. Pi 5 placement
+## 5. Oracle and worker placement
 
-The Raspberry Pi 5 currently hosts the Personal AI API/control plane, MCP adapter, pai-agent daemon, Hermes runtime and Beeper Desktop. Beeper's OAuth MCP endpoint remains bound to 127.0.0.1:23373. Hermes Computer Use remains local to the Pi's Wayland desktop. The 64 GB microSD is the active root and control-plane storage; the external 256 GB SSD is optional bulk storage and secondary backup only.
+Oracle `hermes-network-vnic` is the control plane. Its API, MCP and OAuth services use a single-writer database on the Oracle boot volume. Its low-memory environment is production-only; source builds and heavy tests run on development workers/CI. The Oracle Hermes gateway is enabled, but Telegram polling is held for cutover until the owner confirms transfer and only one poller can be active.
 
-Hermes uses the Simular Box as an auxiliary execution and browser environment through authenticated HTTPS MCP. This connection originates from Hermes and does not require Box-to-Pi SSH. The existing Oracle Linux 10 VM is the migration target for primary Layer 2 orchestration; until the staged migration and cutover are verified, the Pi remains production. Pi execution and Beeper/Wayland remain on their current hosts through authenticated private transport. Redmi is a dedicated native Termux inference node, not a personal-context worker. See docs/deployment/oracle-migration.md for migration state, limitations and rollback.
+The Raspberry Pi remains a registered worker and the only current graphical desktop node. It is not required for Oracle-to-Beeper connectivity. The Beeper host no longer runs Tailscale; the controller's `coneale-beeper-vcn-tunnel.service` is installed as an `opc` user unit with lingering enabled and is intended to create a loopback-only forward from controller port 23375 to Beeper port 23374. A dedicated key is constrained to that single forwarding destination and cannot open a shell. A Beeper health request returned HTTP 200 over this route before a restart; the next SSH connection was rejected with `Permission denied (publickey,...)`, so the controller tunnel is disabled until the host authorized-key policy is repaired. The Beeper Server also reports `needs-login`; message tools are not yet functionally verified. See `docs/deployment/oracle-beeper-vcn.md` for recovery details.
+
+The project identity is Coneale (Cognitive Orchestration Network for Execution, Automation, Learning and Expansion). Existing `hermes.*` hosts, `hermes_session` cookies, upstream Hermes Agent paths and Beeper profile/service identifiers remain compatibility names until their owners authorize and verify their replacements.

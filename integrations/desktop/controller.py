@@ -77,16 +77,39 @@ raise SystemExit('Could not fit screenshot within task result limit')
     p=subprocess.run(["/usr/bin/python3","-c",helper,json.dumps(region)],input=r.stdout,capture_output=True,timeout=15,check=True)
     return json.loads(p.stdout)
 
-def native_call(env, tool, args):
-    """Use the pinned, native wlroots protocol backend; never replay portal input."""
-    exe=Path.home()/".local/bin/wayland-mcp"
-    r=subprocess.run([str(exe),"--tools","desktop_info,click,type_text,key,scroll,drag","call",tool,json.dumps(args)],env=env,capture_output=True,text=True,timeout=15)
-    if r.returncode:
-        raise RuntimeError("Native Wayland action failed; inspect the desktop before retrying: "+r.stderr[:350])
-    return json.loads(r.stdout)
+async def native_call(env, tool, args):
+    """Use the pinned, native wlroots protocol backend; never replay portal input.
 
-def native_input(action, args, env):
-    layout=native_call(env,"desktop_info",{})
+    wayland-mcp 0.5+ resolves the host and sandbox targets through its
+    target-selection registry. When --tools filters out target_select, the
+    registry is empty even though doctor can see the compositor; calls then
+    fail with "unknown target 'host'". Register and explicitly select the
+    owner desktop for each one-shot CLI process.
+    """
+    exe=Path.home()/".local/bin/wayland-mcp"
+    allowed="target_select,desktop_info,click,type_text,key,scroll,drag"
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    async with stdio_client(StdioServerParameters(command=str(exe),args=["--tools",allowed],env=env)) as (reader,writer):
+        async with ClientSession(reader,writer) as session:
+            await session.initialize()
+            selected=await session.call_tool("target_select",{"target":"host"})
+            if selected.isError:
+                raise RuntimeError("Could not select the owner Wayland desktop")
+            selected_text="\n".join(x.text for x in selected.content if x.type=="text")
+            try: selection=json.loads(selected_text)
+            except Exception as exc: raise RuntimeError("Wayland target selection returned an invalid response") from exc
+            if selection.get("active_target")!="host":
+                raise RuntimeError("Wayland backend did not select the owner desktop")
+            result=await session.call_tool(tool,args)
+            if result.isError:
+                raise RuntimeError("Native Wayland action was rejected; inspect the desktop before retrying")
+            content="\n".join(x.text for x in result.content if x.type=="text")
+            try:return json.loads(content)
+            except Exception as exc: raise RuntimeError("Wayland action returned an invalid response") from exc
+
+async def native_input(action, args, env):
+    layout=await native_call(env,"desktop_info",{})
     outputs=layout.get("outputs",[])
     if len(outputs)!=1 or outputs[0].get("transform")!="Normal" or outputs[0].get("scale")!=1.0 or outputs[0].get("logical",{}).get("x")!=0 or outputs[0].get("logical",{}).get("y")!=0:
         raise RuntimeError("Native input requires a single unrotated 1x output; inspect layout")
@@ -101,17 +124,20 @@ def native_input(action, args, env):
         if "click_count" in args:
             if not 1<=args["click_count"]<=3:raise ValueError("Click count 1–3")
             a["count"]=args["click_count"]
-        return native_call(env,"click",a)
-    if action=="type":return native_call(env,"type_text",{"text":args["text"],"mode":"keys"})
-    if action=="key":return native_call(env,"key",{"keys":args["key"].split("+")})
-    if action=="drag":return native_call(env,"drag",{"from":point(args["start_x"],args["start_y"]),"to":point(args["end_x"],args["end_y"])})
+        return await native_call(env,"click",a)
+    if action=="type":return await native_call(env,"type_text",{"text":args["text"],"mode":"keys"})
+    if action=="key":
+        aliases={"CTRL":"ctrl","CONTROL":"ctrl","ALT":"alt","SHIFT":"shift","SUPER":"super","META":"super","ENTER":"Return","ESC":"Escape","ESCAPE":"Escape","TAB":"Tab","SPACE":"space","BACKSPACE":"BackSpace","DELETE":"Delete","HOME":"Home","END":"End","PAGEUP":"Page_Up","PAGEDOWN":"Page_Down"}
+        keys=[aliases.get(k.strip().upper(),k.strip().lower()) for k in args["key"].split("+")]
+        return await native_call(env,"key",{"keys":keys})
+    if action=="drag":return await native_call(env,"drag",{"from":point(args["start_x"],args["start_y"]),"to":point(args["end_x"],args["end_y"])})
     direction=args["direction"]
     pages=args.get("pages",1)
     if direction not in ("up","down","left","right") or not 1<=pages<=10:raise ValueError("Invalid scroll direction or pages")
     delta={"up":(0,-1),"down":(0,1),"left":(-1,0),"right":(1,0)}[direction]
     a={"dx":delta[0]*pages*3,"dy":delta[1]*pages*3}
     if "x" in args and "y" in args:a.update(point(args["x"],args["y"]))
-    return native_call(env,"scroll",a)
+    return await native_call(env,"scroll",a)
 
 async def invoke(action,args):
     name,args=validated(action,args)
@@ -141,7 +167,7 @@ async def invoke(action,args):
                 native_args={k:v for k,v in args.items() if k not in ("window_title","title","screenshot_after")}
                 if set(native_args)&{"app_id","pid","name","role","element_identifier"}:
                     raise ValueError("Use exact window_title and pixel coordinates for native input")
-                result=native_input(action,native_args,env)
+                result=await native_input(action,native_args,env)
                 return {"ok":result.get("ok",True) is not False,"action":action,"backend":"wayland-mcp","result":result}
             if name not in schemas or set(args)-set(schemas[name].get("properties",{})):
                 raise RuntimeError("Installed desktop backend does not support these arguments")

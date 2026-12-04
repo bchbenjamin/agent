@@ -1,0 +1,15 @@
+[Unit]
+Description=Coneale private VCN forward to Beeper's loopback MCP/API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+UMask=0077
+ExecStart=/usr/bin/ssh -N -T -o BatchMode=yes -o ConnectTimeout=5 -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -i %h/.ssh/id_ed25519_beeper -L 127.0.0.1:23375:127.0.0.1:23374 opc@10.0.1.212
+Restart=always
+RestartSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
