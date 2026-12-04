@@ -194,3 +194,35 @@ claiming production Telegram direct approval is operational.
 ### Optional bot verification recovery
 
 If dedicated-bot validation fails, the installer reports the failed check (credential, bot identity, webhook, or owner private chat) without printing any credential. It does not install an invalid new credential and disables direct callbacks while completing the web approval upgrade. An existing credential file is preserved for owner review. The original Telegram review links remain available. Only a successfully verified dedicated bot is enabled. Re-run the owner-local installer with the correct dedicated credential after starting its private chat; no production service needs to be reinstalled merely to diagnose a bot token.
+
+
+## Same-bot approvals (v5, supersedes the dedicated bot setup above)
+
+No new Telegram bot or token is required. The native gateway remains the sole
+polling client. Its dedicated PTB getUpdates transport is routed through a
+loopback-only relay in the isolated owner authorization service. The relay
+authenticates the existing bot token, obtains genuine Telegram updates itself,
+consumes owner-approval callbacks, and returns all other updates unchanged.
+Consumed callback IDs remain as empty updates so the native PTB offset advances.
+All other Telegram API calls, including media, continue through the original
+adapter. No endpoint accepts caller-supplied Telegram identities or callback
+objects. The model-facing gateway never receives the independent approval
+credential. Callback signatures use an owner-service-only key and the exact
+task digest. Decisions require the verified private sender, original bot
+message ID, unchanged text and markup, and current routine pending state.
+Unknown/critical actions still use the web portal and step-up authentication.
+
+The owner-local installer preserves the existing Telegram bot credential and
+disables the optional second-bot path. It deploys the authorization service
+and then patches only the exact verified upstream adapter
+(caafe5389ae585ef77387a962aee05b1bcf17029, pinned adapter SHA256).
+It backs up the native files and restores them if the new polling transport
+does not become healthy. An upstream adapter update requires a new reviewed
+patch. The owner service sends direct buttons only after successful relay
+polling; if unavailable, existing link-based review remains available.
+No public ingress port or new bot credential is opened.
+
+Acceptance: API, MCP and OAuth healthy, owner-controls-v5 health reports
+same_bot_relay=true and same_bot_polling=true, native gateway active, normal
+conversation and real owner routine callback verified. Until the owner
+performs a real callback, tests establish only simulated approval behavior.

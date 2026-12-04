@@ -22,7 +22,6 @@ authenv=/etc/hermes-auth/hermes-auth.env
 apienv=/etc/personal-ai/api.env
 approvalfile=/etc/hermes-auth/approval-api-token
 botfile=/etc/hermes-auth/approval-telegram-token
-routinebotfile=/etc/hermes-auth/routine-approval-telegram-token
 node=/opt/node-v24.22.3-linux-x64/bin/node
 [[ -x "$node" && -x "$api/.venv/bin/python" && -f "$authenv" && -f "$apienv" ]]
 for unit in personal-ai-api personal-ai-mcp hermes-auth; do systemctl is-active --quiet "$unit"; done
@@ -44,7 +43,7 @@ api_files=(
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
 )
-auth_files=(approval-bridge.js telegram-approval-bot.js interaction-ui.js policy.js server.js)
+auth_files=(approval-bridge.js telegram-approval-bot.js same-bot-relay.js interaction-ui.js policy.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]
@@ -98,20 +97,6 @@ PY
  fi
  [[ "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo 'Invalid token format.' >&2; exit 1; }
 fi
-# Optional: never allow a failed secondary bot configuration to prevent
-# installation of the web approval improvements. Do not reuse the native bot.
-routine_bot_token=''
-routine_bot_verified=0
-if [[ -e "$routinebotfile" ]]; then
- [[ -f "$routinebotfile" && ! -L "$routinebotfile" && $(stat -c %u "$routinebotfile") == 0 ]] || { echo 'Unexpected approval bot credential file; administrator review required.' >&2; exit 1; }
-else
- read -r -s -p 'Dedicated approval bot token (hidden; Enter to configure later): ' routine_bot_token
- printf '\n'
- if [[ -n "$routine_bot_token" && ! "$routine_bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
-  echo 'Dedicated bot token has an invalid format. Direct buttons will remain disabled; continuing with web controls.' >&2
-  routine_bot_token=''
- fi
-fi
 read -r -p 'Your verified private Telegram chat ID (positive numeric ID): ' chat
 [[ "$chat" =~ ^[1-9][0-9]{0,19}$ ]] || { echo 'A private owner chat ID is required.' >&2; exit 1; }
 backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
@@ -137,7 +122,7 @@ if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; the
  firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
 fi
 echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
-paths=("$authenv" "$apienv" "$approvalfile" "$botfile" "$routinebotfile")
+paths=("$authenv" "$apienv" "$approvalfile" "$botfile")
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done
 for p in "${paths[@]}"; do
@@ -257,58 +242,6 @@ except Exception:
     raise SystemExit("Could not verify that private Telegram chat. Open the existing bot and verify the ID.")
 print("Owner private Telegram chat verified.")
 PY
-# Validate the optional candidate before installing it. The existing link-based
-# bot and the authenticated web approval portal are the safe fallback.
-routine_candidate="$routinebotfile"
-if [[ -n "$routine_bot_token" ]]; then
- routine_candidate="$backup/new-routine-bot-token"
- printf '%s\n' "$routine_bot_token" > "$routine_candidate"
- unset routine_bot_token
-fi
-if [[ -f "$routine_candidate" ]]; then
- if python3 - "$botfile" "$routine_candidate" "$chat" <<'PY'
-import json,pathlib,sys,urllib.parse,urllib.request
-def request(token,method,**args):
-    req=urllib.request.Request("https://api.telegram.org/bot"+token+"/"+method,data=urllib.parse.urlencode(args).encode())
-    with urllib.request.urlopen(req,timeout=12) as response:
-        data=json.load(response)
-    if not data.get("ok"):
-        raise ValueError()
-    return data["result"]
-phase="credential validation"
-try:
-    primary,secondary=(pathlib.Path(p).read_text().strip() for p in sys.argv[1:3])
-    if not primary or not secondary or primary==secondary:
-        raise ValueError()
-    phase="bot identity verification (getMe)"
-    a,b=request(primary,"getMe"),request(secondary,"getMe")
-    if not a.get("is_bot") or not b.get("is_bot") or a["id"]==b["id"]:
-        raise ValueError()
-    phase="dedicated bot webhook check"
-    if request(secondary,"getWebhookInfo").get("url")!="":
-        raise ValueError()
-    phase="private owner chat verification (start the dedicated bot first)"
-    chat=request(secondary,"getChat",chat_id=sys.argv[3])
-    if chat.get("type")!="private" or str(chat["id"])!=sys.argv[3]:
-        raise ValueError()
-except Exception:
-    raise SystemExit("Dedicated approval bot verification failed: "+phase+".")
-print("Dedicated approval bot and private owner chat verified.")
-PY
- then
-  if [[ "$routine_candidate" != "$routinebotfile" ]]; then
-   install -o root -g hermes-auth -m 0640 "$routine_candidate" "$routinebotfile"
-  fi
-  routine_bot_verified=1
- else
-  echo 'Direct Telegram buttons remain disabled. Continuing with web controls and existing Telegram review links.' >&2
- fi
- if [[ "$routine_candidate" == "$backup/new-routine-bot-token" ]]; then
-  rm -f -- "$routine_candidate"
- fi
-else
- echo 'Dedicated approval bot not configured; existing Telegram review links remain available.'
-fi
 # Dedicated non-external identity, scoped only to owner task decisions.
 # Never send this credential to a chatbot or put it in environment output.
 issued=1
@@ -325,7 +258,7 @@ for f in "${auth_files[@]}"; do
 done
 # Keep unrelated environment settings and permissions; atomically replace just
 # the relevant approval configuration keys.
-python3 - "$authenv" "$apienv" "$chat" "$routine_bot_verified" <<'PY'
+python3 - "$authenv" "$apienv" "$chat" <<'PY'
 import os,pathlib,sys,tempfile
 def update(name,values):
     p=pathlib.Path(name)
@@ -347,7 +280,8 @@ update(sys.argv[1],{
  "PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE":"/etc/hermes-auth/approval-telegram-token",
  "PAI_APPROVAL_TELEGRAM_OWNER_CHAT":sys.argv[3],
  "PAI_APPROVAL_STATE_FILE":"/var/lib/hermes-auth/approval-notifications.json",
- "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"/etc/hermes-auth/routine-approval-telegram-token" if sys.argv[4]=="1" else "",
+ "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"",
+ "PAI_SAME_BOT_APPROVALS":"1",
 })
 update(sys.argv[2],{"PAI_OWNER_APPROVAL_URL":"https://relay-gcp.bchbenjamin.in/pi/auth/approvals"})
 PY
@@ -375,7 +309,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v4 && probe_portal private && probe_portal public; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v5 && probe_portal private && probe_portal public; then
   healthy=1; break
  fi
  sleep 2
@@ -384,7 +318,7 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v4 || true
+  probe_auth_health owner-controls-v5 || true
   probe_portal private || true
   probe_portal public || true
   false
@@ -393,9 +327,10 @@ trap - ERR INT TERM
 echo "Installed owner controls release $release. Backup: $backup"
 echo "API, MCP unauthorized rejection, OAuth revision and private/public approval portals verified."
 echo "Review pending tasks: https://relay-gcp.bchbenjamin.in/pi/auth/approvals"
-if [[ "$routine_bot_verified" == 1 ]]; then
- echo "Dedicated Telegram bot credentials verified. Test a real owner callback before declaring direct approvals operational."
+# Core web controls are installed, independent of native gateway integration.
+# The native transport helper has its own rollback and only changes Telegram polling.
+if bash "$stage/deployment/oracle/install-same-bot-transport.sh" "$stage" "$backup"; then
+ echo 'Existing Hermes Telegram bot polling relay verified. Test a real owner button before declaring approvals complete.'
 else
- echo "Direct Telegram buttons are disabled; web approvals and existing Telegram review links remain available."
+ echo 'Native Telegram transport was not enabled. Existing web approval links remain available; inspect the native transport diagnostics.' >&2
 fi
-echo "Verify actual Telegram notifications and an owner-controlled OAuth flow before declaring complete."

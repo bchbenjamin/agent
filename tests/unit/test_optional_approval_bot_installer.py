@@ -1,64 +1,38 @@
-"""Exercise the optional installer preflight without root or network access."""
-import os
+"""The current installer uses the existing bot, not a second credential."""
 from pathlib import Path
+import importlib.util
+import hashlib
 import subprocess
 
 import pytest
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "deployment/oracle/update-owner-controls.sh"
+ROOT = Path(__file__).resolve().parents[2]
+INSTALL = ROOT / "deployment/oracle/update-owner-controls.sh"
+PATCH = ROOT / "deployment/oracle/patch-same-bot-adapter.py"
 
 
-@pytest.mark.parametrize(
-    "candidate,existing,verification_exit,enabled,expected",
-    [
-        ("", "", 1, False, ""),
-        ("fixture-new", "", 1, False, ""),
-        ("fixture-new", "", 0, True, "fixture-new\n"),
-        ("", "fixture-existing", 1, False, "fixture-existing"),
-        ("", "fixture-existing", 0, True, "fixture-existing"),
-    ],
-)
-def test_optional_bot_failure_does_not_abort_core_install(
-    tmp_path, candidate, existing, verification_exit, enabled, expected
-):
-    text = SCRIPT.read_text()
-    start = text.index("# Validate the optional candidate before installing it.")
-    end = text.index("# Dedicated non-external identity", start)
-    preflight = text[start:end]
-    token_file = tmp_path / "dedicated-token"
-    if existing:
-        token_file.write_text(existing)
-    backup = tmp_path / "backup"
-    backup.mkdir()
-    # Stub only external verification and root-owned install, retaining the
-    # actual Bash branching, temporary file handling and errexit behavior.
-    harness = """
-set -Eeuo pipefail
-routine_bot_verified=0
-routine_bot_token="$CANDIDATE"
-routinebotfile="$TOKEN_FILE"
-backup="$BACKUP"
-botfile="$BACKUP/primary"
-chat=123
-python3() { cat >/dev/null; return "$VERIFY_EXIT"; }
-install() { cp -- "${@: -2}"; }
-trap 'echo "unexpected rollback"; exit 99' ERR
-""" + preflight + '\nprintf "core-continues:%s\\n" "$routine_bot_verified"\n'
-    result = subprocess.run(
-        ["bash", "-c", harness],
-        env={
-            **os.environ,
-            "CANDIDATE": candidate,
-            "TOKEN_FILE": str(token_file),
-            "BACKUP": str(backup),
-            "VERIFY_EXIT": str(verification_exit),
-        },
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert f"core-continues:{int(enabled)}" in result.stdout
-    assert (token_file.read_text() if token_file.exists() else "") == expected
-    assert not (backup / "new-routine-bot-token").exists()
-    assert "unexpected rollback" not in result.stdout
+def test_installer_no_longer_requests_a_dedicated_bot():
+    source = INSTALL.read_text()
+    assert "Dedicated approval bot token (hidden" not in source
+    assert '"PAI_SAME_BOT_APPROVALS":"1"' in source
+    assert '"PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":""' in source
+    assert 'install-same-bot-transport.sh' in source
+    subprocess.run(["bash", "-n", str(INSTALL)], check=True)
+    subprocess.run(["bash", "-n", str(ROOT / "deployment/oracle/install-same-bot-transport.sh")], check=True)
+
+
+def test_pinned_patcher_rejects_unknown_source_and_only_changes_polling(monkeypatch):
+    spec = importlib.util.spec_from_file_location("native_patch", PATCH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fixture = ("async def fixture():\n"
+               "            if True:\n" + module.OLD + "\n").encode()
+    with pytest.raises(ValueError):
+        module.patch(fixture)
+    monkeypatch.setattr(module, "EXPECTED_SHA", hashlib.sha256(fixture).hexdigest())
+    patched = module.patch(fixture)
+    assert patched.decode() == fixture.decode().replace(module.OLD, module.NEW)
+    assert module.patch(patched) == patched
+    with pytest.raises(ValueError):
+        module.patch(patched + b"\n# unexpected change")
