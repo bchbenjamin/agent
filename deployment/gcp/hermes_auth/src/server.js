@@ -150,20 +150,27 @@ app.use(bodyParser({ enableTypes: ['json','form'], jsonLimit: '8kb', formLimit: 
 const router = new Router({ prefix: '/pi' });
 const metadataRouter = new Router();
 function csrfToken() { return randomBytes(32).toString('base64url'); }
-function csrfMatches(ctx, value) {
-  const cookie = ctx.cookies.get('__Host-hermes-oauth-csrf');
+const OWNER_CSRF_COOKIE='__Host-hermes-owner-csrf';
+function csrfMatches(ctx, value, cookieName='__Host-hermes-oauth-csrf') {
+  const cookie = ctx.cookies.get(cookieName);
   if (typeof cookie !== 'string' || typeof value !== 'string') return false;
   const a = Buffer.from(cookie); const b = Buffer.from(value);
   return a.length === b.length && timingSafeEqual(a,b);
 }
-function interactionPage(ctx, { title, subtitle, body, status=200 }) {
-  const csrf = csrfToken();
-  ctx.cookies.set('__Host-hermes-oauth-csrf', csrf, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 300000 });
+function interactionPage(ctx, { title, subtitle, body, status=200, ownerControls=false }) {
+  const cookieName=ownerControls?OWNER_CSRF_COOKIE:'__Host-hermes-oauth-csrf';
+  const existing=ownerControls?ctx.cookies.get(cookieName):null;
+  // Owner controls have their own token, shared across review tabs. OAuth
+  // interactions retain their independently rotated token.
+  const csrf=typeof existing==='string'&&/^[A-Za-z0-9_-]{43}$/.test(existing)?existing:csrfToken();
+  ctx.cookies.set(cookieName, csrf, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: ownerControls?600000:300000 });
   const page=renderInteraction({ title, subtitle, body, csrf });
   ctx.status=status;
   ctx.type='html';
   ctx.set('Cache-Control','no-store');
-  ctx.set('Referrer-Policy','no-referrer');
+  // Native HTML POST forms can emit Origin: null under no-referrer.
+  // Only send the HTTPS origin, never the task/query or credentials.
+  ctx.set('Referrer-Policy',ownerControls?'strict-origin':'no-referrer');
   ctx.set('Content-Security-Policy',page.policy);
   ctx.set('X-Content-Type-Options','nosniff');
   ctx.body=page.html;
@@ -267,9 +274,25 @@ function adminActive(ctx) {
   return Number.isFinite(expiry) && expiry>Date.now() && expiry<=Date.now()+600000;
 }
 function sameOrigin(ctx) { return ctx.get('origin')===new URL(issuer).origin; }
+function ownerPage(ctx, options) { return interactionPage(ctx,{...options,ownerControls:true}); }
+function ownerCsrfMatches(ctx,value) { return csrfMatches(ctx,value,OWNER_CSRF_COOKIE); }
+function approvalFailure(ctx,reason,selected,status=403) {
+  // No credentials, payloads, tokens, cookies, or origin values in logs.
+  console.warn(JSON.stringify({event:'owner_approval_rejected',reason,status,request_id:requestId(ctx),task:selected?.task||null}));
+  const messages={
+    origin:'Your browser did not send the required same-site origin. Open the review link in your regular browser.',
+    csrf:'This review page expired or changed. Open a fresh review before deciding.',
+    session:'Your owner session expired. Sign in again, then review the exact task.',
+    invalid:'The approval selection was incomplete. Reopen the approval queue.',
+    unresolved:'The task could not be confirmed as resolved. Reopen the queue and check its current state before deciding again.',
+    unavailable:'The approval service is temporarily unavailable.'
+  };
+  const link=selected?approvalPath(selected.task,selected.intent):'/pi/auth/approvals';
+  return ownerPage(ctx,{title:'Decision not confirmed',subtitle:'No approval success was confirmed.',status,body:'<p class="error" role="alert">'+escapeHtml(messages[reason]||messages.unresolved)+'</p><p><a href="'+escapeHtml(link)+'">Open a fresh review</a></p>'});
+}
 function adminPage(ctx, error='', status=200) {
   const body=loginBody('grant-manager',error).replace('/pi/auth/interaction/grant-manager/login','/pi/auth/sessions/login');
-  return interactionPage(ctx,{title:'Manage sessions',subtitle:'Verify your identity.',body,status});
+  return ownerPage(ctx,{title:'Manage sessions',subtitle:'Verify your identity.',body,status});
 }
 function durationOptions() {
   return DURATIONS.map((s,i)=>'<option value="'+s+'">'+['1 hour','1 day','7 days','30 days','90 days'][i]+'</option>').join('');
@@ -283,10 +306,10 @@ router.get('/auth/sessions', async ctx => {
     const controls=row.status==='active' ? '<form method="post" action="/pi/auth/sessions/change"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><label>Valid from now (capped at original grant expiry)</label><select name="duration">'+durationOptions()+'</select><div class="actions"><input type="hidden" name="operation" value="extend"><button class="primary" type="submit">Set validity</button></div></form><form method="post" action="/pi/auth/sessions/change" class="actions"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><input type="hidden" name="operation" value="revoke"><button class="secondary" type="submit">Revoke access</button></form>' : '';
     return '<section class="panel"><h2>Client authorization</h2>'+fields+controls+'</section>';
   }).join('');
-  interactionPage(ctx,{title:'Connected sessions',subtitle:'Owner controls.',body:'<p>Each entry is an OAuth grant, not a conversation. Changes do not cancel tasks already running.</p>'+(cards||'<p>No grants found.</p>')+'<div class="panel"><form method="post" action="/pi/auth/sessions/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sign out of session manager</button></form></div>'});
+  ownerPage(ctx,{title:'Connected sessions',subtitle:'Owner controls.',body:'<p>Each entry is an OAuth grant, not a conversation. Changes do not cancel tasks already running.</p>'+(cards||'<p>No grants found.</p>')+'<div class="panel"><form method="post" action="/pi/auth/sessions/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sign out of session manager</button></form></div>'});
 });
 router.post('/auth/sessions/login', async ctx => {
-  if (!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  if (!sameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
   const owner=await authenticateOwner(ctx.request.body?.method,ctx.request.body?.email,ctx.request.body?.credential,requestId(ctx));
   if (!owner) return adminPage(ctx,'Invalid credentials or too many attempts.',401);
   await recordOwnerLogin(owner,requestId(ctx));
@@ -294,7 +317,7 @@ router.post('/auth/sessions/login', async ctx => {
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
 router.post('/auth/sessions/change', async ctx => {
-  if (!adminActive(ctx)||!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  if (!adminActive(ctx)||!sameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
   const {grant,operation,duration:seconds}=ctx.request.body||{};
   if (!['extend','revoke'].includes(operation)) {ctx.status=400;return;}
   try {
@@ -305,7 +328,7 @@ router.post('/auth/sessions/change', async ctx => {
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
 router.post('/auth/sessions/logout',ctx=>{
-  if (!adminActive(ctx)||!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  if (!adminActive(ctx)||!sameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
   ctx.cookies.set(ADMIN_COOKIE,null,{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/'});
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
@@ -330,27 +353,28 @@ function approvalLogin(ctx, selected, error='', status=200) {
   const body=loginBody('approval-manager',error)
     .replace('/pi/auth/interaction/approval-manager/login','/pi/auth/approvals/login')
     .replace('</form>',hidden+'</form>');
-  return interactionPage(ctx,{title:'Task approvals',subtitle:'Verify your identity to review external tasks.',body,status});
+  return ownerPage(ctx,{title:'Task approvals',subtitle:'Verify your identity to review external tasks. Signing in does not approve a task. After sign-in, review the command and confirm your decision.',body,status});
 }
 router.get('/auth/approvals',async ctx=>{
-  if(!approvalBridge){ctx.status=503;ctx.body='Owner approval bridge is not configured.';return;}
   const selected=selection(ctx.query);
+  if(!approvalBridge)return approvalFailure(ctx,'unavailable',selected,503);
   if(!adminActive(ctx))return approvalLogin(ctx,selected);
   let tasks;
-  try{tasks=await approvalBridge.pending();}catch{ctx.status=503;ctx.body='Approval queue unavailable.';return;}
+  try{tasks=await approvalBridge.pending();}catch{return approvalFailure(ctx,'unavailable',selected,503);}
   if(selected) tasks=tasks.filter(t=>t.task_id===selected.task);
   const cards=tasks.map(t=>{
     const id=escapeHtml(t.task_id), payload=escapeHtml(JSON.stringify(t.payload,null,2));
     const hidden='<input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="task" value="'+id+'"><input type="hidden" name="digest" value="'+taskDigest(t)+'">';
     const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'"><button type="submit" class="'+style+'">'+label+'</button></form>';
-    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p>Review the entire payload before deciding. '+(t.operation==='owner_maintenance'?'Approval records permission for the local administrator to deploy the reviewed release; it does not execute a command.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
+    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p><strong>Awaiting your decision — not approved yet.</strong></p><p>Review the entire payload before deciding. '+(t.operation==='owner_maintenance'?'Approval records permission for the local administrator to deploy the reviewed release; it does not execute a command.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
   }).join('');
-  interactionPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p>'});
+  ownerPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p>'});
 });
 router.post('/auth/approvals/login',async ctx=>{
-  if(!approvalBridge){ctx.status=503;return;}
-  if(!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)){ctx.status=403;return;}
   const selected=selection(ctx.request.body);
+  if(!approvalBridge)return approvalFailure(ctx,'unavailable',selected,503);
+  if(!sameOrigin(ctx))return approvalFailure(ctx,'origin',selected);
+  if(!ownerCsrfMatches(ctx,ctx.request.body?.csrf))return approvalFailure(ctx,'csrf',selected);
   const owner=await authenticateOwner(ctx.request.body?.method,ctx.request.body?.email,ctx.request.body?.credential,requestId(ctx));
   if(!owner)return approvalLogin(ctx,selected,'Invalid credentials or too many attempts.',401);
   await recordOwnerLogin(owner,requestId(ctx));
@@ -358,13 +382,20 @@ router.post('/auth/approvals/login',async ctx=>{
   ctx.redirect(selected?approvalPath(selected.task,selected.intent):'/pi/auth/approvals');ctx.status=303;
 });
 router.post('/auth/approvals/resolve',async ctx=>{
-  if(!approvalBridge){ctx.status=503;return;}
-  if(!adminActive(ctx)||!sameOrigin(ctx)||!csrfMatches(ctx,ctx.request.body?.csrf)){ctx.status=403;return;}
   const selected=selection(ctx.request.body);
-  if(!selected){ctx.status=400;return;}
+  if(!approvalBridge)return approvalFailure(ctx,'unavailable',selected,503);
+  if(!sameOrigin(ctx))return approvalFailure(ctx,'origin',selected);
+  if(!adminActive(ctx))return approvalFailure(ctx,'session',selected);
+  if(!ownerCsrfMatches(ctx,ctx.request.body?.csrf))return approvalFailure(ctx,'csrf',selected);
+  if(!selected)return approvalFailure(ctx,'invalid',selected,400);
   let result;
-  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest);}catch{ctx.status=409;ctx.body='Task unavailable, changed, or no longer pending. Reopen the approval queue.';return;}
-  interactionPage(ctx,{title:'Decision recorded',subtitle:'Control-plane response',body:'<p>Task: '+escapeHtml(selected.task)+'</p><p>Status: '+escapeHtml(String(result.status))+'</p>'+(result.approval_message?'<p>'+escapeHtml(result.approval_message)+'</p>':'')+(result.operation==='owner_maintenance'&&result.payload?.release?'<p>Reviewed release: <code>'+escapeHtml(result.payload.release)+'</code></p>':'')+'<p><a href="/pi/auth/approvals">Return to approvals</a></p>'});
+  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest);}catch{return approvalFailure(ctx,'unresolved',selected,409);}
+  const confirmed=result?.task_id===selected.task && (selected.intent==='approve'
+    ? result.approved===true && ['queued','running','completed','failed','owner_action_required'].includes(result.status)
+    : result.status==='cancelled');
+  if(!confirmed)return approvalFailure(ctx,'unresolved',selected,409);
+  console.log(JSON.stringify({event:'owner_approval_recorded',task:selected.task,intent:selected.intent,status:result.status,request_id:requestId(ctx)}));
+  ownerPage(ctx,{title:'Decision recorded',subtitle:selected.intent==='approve'?'Approval recorded by the control plane. Execution is separate.':'Rejection recorded by the control plane.',body:'<p>Task: '+escapeHtml(selected.task)+'</p><p>Status: '+escapeHtml(String(result.status))+'</p>'+(result.approval_message?'<p>'+escapeHtml(result.approval_message)+'</p>':'')+(result.operation==='owner_maintenance'&&result.payload?.release?'<p>Reviewed release: <code>'+escapeHtml(result.payload.release)+'</code></p>':'')+'<p><a href="/pi/auth/approvals">Return to approvals</a></p>'});
 });
 if(approvalBridge?.botToken && approvalBridge?.chatId){
   // A notification-state error must not take the OAuth server offline.
@@ -394,7 +425,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v2' }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v3' }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());
