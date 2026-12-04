@@ -98,15 +98,19 @@ PY
  fi
  [[ "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo 'Invalid token format.' >&2; exit 1; }
 fi
-# An optional, separate approval bot is the only process polling its token.
-# Never reuse the existing model-facing Hermes bot credential.
+# Optional: never allow a failed secondary bot configuration to prevent
+# installation of the web approval improvements. Do not reuse the native bot.
 routine_bot_token=''
+routine_bot_verified=0
 if [[ -e "$routinebotfile" ]]; then
- [[ -f "$routinebotfile" && ! -L "$routinebotfile" && $(stat -c %u "$routinebotfile") == 0 ]] || exit 1
+ [[ -f "$routinebotfile" && ! -L "$routinebotfile" && $(stat -c %u "$routinebotfile") == 0 ]] || { echo 'Unexpected approval bot credential file; administrator review required.' >&2; exit 1; }
 else
  read -r -s -p 'Dedicated approval bot token (hidden; Enter to configure later): ' routine_bot_token
  printf '\n'
- [[ -z "$routine_bot_token" || "$routine_bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo 'Invalid approval bot token format.' >&2; exit 1; }
+ if [[ -n "$routine_bot_token" && ! "$routine_bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
+  echo 'Dedicated bot token has an invalid format. Direct buttons will remain disabled; continuing with web controls.' >&2
+  routine_bot_token=''
+ fi
 fi
 read -r -p 'Your verified private Telegram chat ID (positive numeric ID): ' chat
 [[ "$chat" =~ ^[1-9][0-9]{0,19}$ ]] || { echo 'A private owner chat ID is required.' >&2; exit 1; }
@@ -253,16 +257,16 @@ except Exception:
     raise SystemExit("Could not verify that private Telegram chat. Open the existing bot and verify the ID.")
 print("Owner private Telegram chat verified.")
 PY
-# Configure direct buttons only for a distinct, dedicated bot that can reach
-# the verified owner. Keep the original link-based bot as a recovery path.
+# Validate the optional candidate before installing it. The existing link-based
+# bot and the authenticated web approval portal are the safe fallback.
+routine_candidate="$routinebotfile"
 if [[ -n "$routine_bot_token" ]]; then
- printf '%s\n' "$routine_bot_token" > "$backup/new-routine-bot-token"
+ routine_candidate="$backup/new-routine-bot-token"
+ printf '%s\n' "$routine_bot_token" > "$routine_candidate"
  unset routine_bot_token
- install -o root -g hermes-auth -m 0640 "$backup/new-routine-bot-token" "$routinebotfile"
- rm -f "$backup/new-routine-bot-token"
 fi
-if [[ -f "$routinebotfile" ]]; then
- python3 - "$botfile" "$routinebotfile" "$chat" <<'PY'
+if [[ -f "$routine_candidate" ]]; then
+ if python3 - "$botfile" "$routine_candidate" "$chat" <<'PY'
 import json,pathlib,sys,urllib.parse,urllib.request
 def request(token,method,**args):
     req=urllib.request.Request("https://api.telegram.org/bot"+token+"/"+method,data=urllib.parse.urlencode(args).encode())
@@ -271,22 +275,37 @@ def request(token,method,**args):
     if not data.get("ok"):
         raise ValueError()
     return data["result"]
+phase="credential validation"
 try:
     primary,secondary=(pathlib.Path(p).read_text().strip() for p in sys.argv[1:3])
     if not primary or not secondary or primary==secondary:
         raise ValueError()
+    phase="bot identity verification (getMe)"
     a,b=request(primary,"getMe"),request(secondary,"getMe")
     if not a.get("is_bot") or not b.get("is_bot") or a["id"]==b["id"]:
         raise ValueError()
+    phase="dedicated bot webhook check"
     if request(secondary,"getWebhookInfo").get("url")!="":
         raise ValueError()
+    phase="private owner chat verification (start the dedicated bot first)"
     chat=request(secondary,"getChat",chat_id=sys.argv[3])
     if chat.get("type")!="private" or str(chat["id"])!=sys.argv[3]:
         raise ValueError()
 except Exception:
-    raise SystemExit("Dedicated approval bot verification failed. Use a distinct bot without a webhook, and start its private chat before installation.")
+    raise SystemExit("Dedicated approval bot verification failed: "+phase+".")
 print("Dedicated approval bot and private owner chat verified.")
 PY
+ then
+  if [[ "$routine_candidate" != "$routinebotfile" ]]; then
+   install -o root -g hermes-auth -m 0640 "$routine_candidate" "$routinebotfile"
+  fi
+  routine_bot_verified=1
+ else
+  echo 'Direct Telegram buttons remain disabled. Continuing with web controls and existing Telegram review links.' >&2
+ fi
+ if [[ "$routine_candidate" == "$backup/new-routine-bot-token" ]]; then
+  rm -f -- "$routine_candidate"
+ fi
 else
  echo 'Dedicated approval bot not configured; existing Telegram review links remain available.'
 fi
@@ -306,7 +325,7 @@ for f in "${auth_files[@]}"; do
 done
 # Keep unrelated environment settings and permissions; atomically replace just
 # the relevant approval configuration keys.
-python3 - "$authenv" "$apienv" "$chat" <<'PY'
+python3 - "$authenv" "$apienv" "$chat" "$routine_bot_verified" <<'PY'
 import os,pathlib,sys,tempfile
 def update(name,values):
     p=pathlib.Path(name)
@@ -328,7 +347,7 @@ update(sys.argv[1],{
  "PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE":"/etc/hermes-auth/approval-telegram-token",
  "PAI_APPROVAL_TELEGRAM_OWNER_CHAT":sys.argv[3],
  "PAI_APPROVAL_STATE_FILE":"/var/lib/hermes-auth/approval-notifications.json",
- "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"/etc/hermes-auth/routine-approval-telegram-token" if pathlib.Path("/etc/hermes-auth/routine-approval-telegram-token").is_file() else "",
+ "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"/etc/hermes-auth/routine-approval-telegram-token" if sys.argv[4]=="1" else "",
 })
 update(sys.argv[2],{"PAI_OWNER_APPROVAL_URL":"https://relay-gcp.bchbenjamin.in/pi/auth/approvals"})
 PY
@@ -374,4 +393,9 @@ trap - ERR INT TERM
 echo "Installed owner controls release $release. Backup: $backup"
 echo "API, MCP unauthorized rejection, OAuth revision and private/public approval portals verified."
 echo "Review pending tasks: https://relay-gcp.bchbenjamin.in/pi/auth/approvals"
+if [[ "$routine_bot_verified" == 1 ]]; then
+ echo "Dedicated Telegram bot credentials verified. Test a real owner callback before declaring direct approvals operational."
+else
+ echo "Direct Telegram buttons are disabled; web approvals and existing Telegram review links remain available."
+fi
 echo "Verify actual Telegram notifications and an owner-controlled OAuth flow before declaring complete."
