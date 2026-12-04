@@ -133,3 +133,27 @@ health and restores files on failure. No dependency installation or heavy tests
 run on Oracle. This is a bootstrap and subsequent owner-local rollout tool,
 not an executable route accessible to an OAuth application.
 Actual notifications and OAuth grants require the acceptance steps above.
+
+
+## Browser form and inspection reliability
+
+The owner pages send a strict-origin referrer policy rather than no-referrer:
+native same-origin form submissions must carry the actual HTTPS Origin.
+Null, missing or foreign origins remain rejected. A dedicated owner-controls
+CSRF cookie is reused across review tabs, separate from OAuth interactions.
+Owner authentication is not an approval; the page explicitly requires a task
+decision. The result is confirmed only when the API response identifies the
+exact task and reports the appropriate approved or cancelled state. Rejections
+show a recoverable explanation; structured logs contain task ID, outcome and
+reason only, without credentials or payloads.
+
+The exact owner-trusted client policy recognizes a small literal inspection
+grammar when high-impact terms appear as search arguments. Arbitrary shell
+syntax, mutation and ambiguous commands retain the pre-existing approval
+decision; untrusted clients receive no new permissions. This is not a general
+shell security sandbox. Existing pending requests are not retroactively
+approved or rerun. The owner must decide them individually.
+
+The Oracle installer includes the updated authorization module and verifies
+owner-controls-v3. Owner-local installation and a real browser approval are
+still necessary acceptance gates.
