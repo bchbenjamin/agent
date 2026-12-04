@@ -11,17 +11,30 @@ def test_exact_window_selector_translation():
         c.validated("click",{"screenshot_file_path":"/etc/shadow"})
 
 def test_native_click_maps_single_output_and_rejects_outside(monkeypatch):
+    import asyncio
     calls=[]
-    def call(env,tool,args):
+    async def call(env,tool,args):
         calls.append((tool,args))
         if tool=="desktop_info":
             return {"outputs":[{"transform":"Normal","scale":1.0,"logical":{"x":0,"y":0,"width":1440,"height":900}}]}
         return {"dispatched":True}
     monkeypatch.setattr(c,"native_call",call)
-    assert c.native_input("click",{"x":320,"y":131},{})["dispatched"]
+    assert asyncio.run(c.native_input("click",{"x":320,"y":131},{}))["dispatched"]
     assert calls[-1]==("click",{"x":320,"y":131,"space":"logical"})
-    with pytest.raises(ValueError):c.native_input("click",{"x":1440,"y":0},{})
+    with pytest.raises(ValueError):asyncio.run(c.native_input("click",{"x":1440,"y":0},{}))
     assert calls[-1][0]=="desktop_info"
+
+def test_native_key_normalizes_legacy_chord_names(monkeypatch):
+    import asyncio
+    calls=[]
+    async def call(env,tool,args):
+        calls.append((tool,args))
+        if tool=="desktop_info":
+            return {"outputs":[{"transform":"Normal","scale":1.0,"logical":{"x":0,"y":0,"width":1440,"height":900}}]}
+        return {"dispatched":True}
+    monkeypatch.setattr(c,"native_call",call)
+    assert asyncio.run(c.native_input("key",{"key":"CTRL+L"},{}))["dispatched"]
+    assert calls[-1]==("key",{"keys":["ctrl","l"]})
 
 def test_desktop_result_image_content(monkeypatch):
     jpeg=base64.b64encode(b"\xff\xd8test").decode()

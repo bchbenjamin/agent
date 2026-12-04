@@ -1,18 +1,18 @@
-# Personal AI Infrastructure
+# Coneale Personal AI Infrastructure
 
-Canonical repository for the owner's personal agent control plane, node execution, MCP integration and deployment.
+Canonical repository for Coneale (Cognitive Orchestration Network for Execution, Automation, Learning and Expansion): the owner's personal-agent control plane, node execution, MCP integration and deployment. Hermes Agent remains an upstream runtime and is not being fork-renamed.
 
 ## Architecture
 
 The design has two isolated layers:
 
 1. **AI Gateway — https://ai.bchbenjamin.in**: model inference and provider routing only. It has no access to personal files, credentials, messages, memory, devices or node-management APIs.
-2. **Personal AI — Layer 2**:
-   - https://hermes.bchbenjamin.in: Morphic chat UI.
-   - https://relay-gcp.bchbenjamin.in/pi/api/: authenticated Hermes API and Personal AI control plane relay.
-   - https://relay-gcp.bchbenjamin.in/pi/mcp/mcp: OAuth-authenticated MCP Streamable HTTP relay.
+2. **Coneale Personal AI — Layer 2**:
+   - `https://hermes.bchbenjamin.in`: existing web frontend compatibility hostname; a new Coneale hostname is not active yet.
+   - `https://relay-gcp.bchbenjamin.in/pi/api/`: authenticated API/control-plane relay.
+   - `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp`: OAuth-authenticated MCP Streamable HTTP relay.
 
-Hermes is the agent runtime; the Personal AI API holds the shared context index and task state. Pi 5 is the current primary node; Simular Box is auxiliary execution/browser space; Redmi is planned native Termux inference only. Oracle is the future Layer 2 host.
+Oracle VM `hermes-network-vnic` (`10.0.1.42`) is the authoritative control plane and Hermes orchestration host. It owns the API/MCP services, OAuth authorization service, persistent control-plane database, credentials and task queue. The Raspberry Pi (`100.73.46.31`) is a registered, independently optional execution/desktop/hardware worker; it is not an intermediary for Oracle Beeper. Oracle Beeper (`10.0.1.212`) is reached directly over the private VCN. GCP keeps independent public relay and inference-gateway responsibilities. Telegram remains on the held-for-cutover gateway until a single-poller transfer is verified.
 
 The API and MCP adapter do not route personal context to the AI Gateway. Nodes call the gateway for inference independently; the gateway cannot initiate calls into Layer 2.
 
@@ -30,7 +30,7 @@ The API and MCP adapter do not route personal context to the AI Gateway. Nodes c
 | Audit | Persistent append-only SHA-256 hash chain |
 | Context | Explicitly indexed text documents, queried through scoped API |
 | MCP | Official Python MCP SDK in pai_mcp/; stdio and Streamable HTTP |
-| Existing local tools | Beeper headless CLI read-only stdio MCP and upstream computer-use-linux remain local to Hermes/Pi |
+| Existing integrations | Beeper Server runs on the dedicated Oracle Beeper VM; computer-use-linux and Wayland desktop access remain on the Pi worker. |
 
 ## API surface
 
@@ -70,7 +70,7 @@ Supported task operations: exec, shell, service_status, and service_restart. Ord
 - The root-owned helper accepts only fixed systemd actions or execution as the normal bchbenjamin user. It is not a general-purpose root command runner; node credentials remain inaccessible to task processes.
 - MCP HTTP requests must carry an API-issued Bearer token. MCP forwards that token to the API; authorization is not duplicated in the adapter.
 - Audit events are hash-chained and persisted with the operational database.
-- Essential control-plane state belongs on the permanent microSD service path `/var/lib/pai-api`; the removable SSD is optional bulk storage.
+- Essential control-plane state belongs on the Oracle boot volume; the Pi's microSD contains its local worker state and the removable SSD is optional bulk storage.
 - No unauthenticated public MCP endpoint is supported.
 
 ## Development on the Simular Box
