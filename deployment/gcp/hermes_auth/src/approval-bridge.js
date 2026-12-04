@@ -19,7 +19,7 @@ export class ApprovalBridge {
   constructor({token,botToken,chatId,origin,stateFile,apiBase='http://127.0.0.1:8000',fetcher=fetch}) {
     if (!token || !origin) throw new Error('Missing approval configuration');
     this.token=token; this.botToken=botToken; this.chatId=chatId; this.origin=origin;
-    this.stateFile=stateFile; this.apiBase=apiBase; this.fetcher=fetcher; this.nextAttempt=0; this.sent=new Set(); this.busy=false;
+    this.stateFile=stateFile; this.apiBase=apiBase; this.fetcher=fetcher; this.nextAttempt=0; this.sent=new Set(); this.busy=false; this.shouldNotify=()=>true;
   }
   async api(path,method='GET') {
     const response=await this.fetcher(this.apiBase+'/v1/tasks'+path,{method,headers:{Authorization:'Bearer '+this.token},redirect:'error',signal:AbortSignal.timeout(8000)});
@@ -61,7 +61,7 @@ export class ApprovalBridge {
       for(const id of this.sent) if(!active.has(id)) this.sent.delete(id);
       await this.persist();
       // Bounded sends each cycle; preserve successful deliveries across restart.
-      for(const task of tasks.filter(t=>!this.sent.has(t.task_id)).slice(0,5)) {
+      for(const task of tasks.filter(t=>!this.sent.has(t.task_id)&&this.shouldNotify(t)).slice(0,5)) {
         const response=await this.fetcher('https://api.telegram.org/bot'+this.botToken+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(notice(task,this.origin,this.chatId)),redirect:'error',signal:AbortSignal.timeout(10000)});
         const result=await response.json();
         if(response.status===429){
