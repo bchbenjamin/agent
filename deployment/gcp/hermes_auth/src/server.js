@@ -22,10 +22,19 @@ if (new URL(issuer).pathname !== '/pi') throw new Error('OIDC_ISSUER must use th
 const keyset = JSON.parse(await readFile(process.env.OIDC_JWKS_FILE || '/var/lib/hermes-auth/oidc-jwks.json','utf8'));
 if (!Array.isArray(keyset.keys) || !keyset.keys.some((key) => key.d && key.use === 'sig')) throw new Error('OIDC signing keyset is invalid');
 const testMode = process.env.NODE_ENV === 'test';
+// This in-memory replay fixture is used only in NODE_ENV=test. Production
+// continues to use the existing atomic PostgreSQL TOTP replay check.
+const fixtureTotpCounters=new Map();
 const db = testMode ? {
-  query: async (sql) => sql.includes('hermes_auth_limits')
-    ? ({ rows: [{ attempts: 1 }], rowCount: 1 })
-    : ({ rows: [], rowCount: 0 }),
+  query: async (sql,params=[]) => {
+    if(sql.includes('hermes_auth_limits'))return {rows:[{attempts:1}],rowCount:1};
+    if(sql.includes('INSERT INTO hermes_totp_replay')){
+      const [owner,counter]=params;
+      if((fixtureTotpCounters.get(owner)??-1)>=counter)return {rows:[],rowCount:0};
+      fixtureTotpCounters.set(owner,counter);return {rows:[{owner_id:owner}],rowCount:1};
+    }
+    return {rows:[],rowCount:0};
+  },
 } : getPool(process.env.HERMES_AUTH_DATABASE_URL);
 if (testMode) setAuthDatabaseForTests(db);
 
