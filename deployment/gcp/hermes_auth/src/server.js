@@ -466,8 +466,8 @@ if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_SAME_BOT_AP
     const listener=relay.server();
     await new Promise((resolve,reject)=>listener.once('error',reject).listen(18085,'127.0.0.1',resolve));
     sameBotRelay=relay;
-    approvalBridge.shouldNotify=t=>!relay.isReady()||!routineNoticeEligible(t);
-    const tick=()=>relay.notify().catch(()=>console.warn(JSON.stringify({event:'same_bot_notice_retry'})));
+    approvalBridge.shouldNotify=t=>!relay.canNotify(t);
+    const tick=()=>relay.notify().then(()=>{approvalBridge.shouldNotify=t=>!relay.canNotify(t);}).catch(()=>{approvalBridge.shouldNotify=()=>true;console.warn(JSON.stringify({event:'same_bot_notice_retry'}));});
     const timer=setInterval(tick,5000);timer.unref();void tick();
     console.log(JSON.stringify({event:'same_bot_approval_relay_ready'}));
   })().catch(()=>console.warn(JSON.stringify({event:'same_bot_approval_relay_unavailable'})));
