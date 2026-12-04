@@ -203,11 +203,14 @@ export class SameBotRelay {
       const task=(await this.bridge.pending()).find(t=>t.task_id===parsed.task);
       const record=this.sent.get(parsed.task);
       const now=Math.floor(Date.now()/1000);
-      if(!this.canNotify(task)||!record||record.status!=='pending'||record.messageId!==query.message.message_id
-        ||record.digest!==taskDigest(task)||record.expiresAt!==parsed.expiry||parsed.expiry<=now
-        ||approvalExpiry(task)!==parsed.expiry||query.message.edit_date!==undefined
-        ||query.message.text!==approvalText(task)||!this.validMarkup(query.message,task)){
-        console.warn(JSON.stringify({event:'telegram_approval_callback_rejected',task:parsed.task,reason:'task_or_message_mismatch'}));
+      let mismatch=!this.canNotify(task)?'task_not_pending':!record?'message_record_missing':
+        record.status!=='pending'?'decision_already_started':record.messageId!==query.message.message_id?'message_id':
+        record.digest!==taskDigest(task)?'task_digest':record.expiresAt!==parsed.expiry?'saved_expiry':
+        parsed.expiry<=now?'callback_expired':approvalExpiry(task)!==parsed.expiry?'task_expiry':
+        query.message.edit_date!==undefined?'telegram_message_edited':query.message.text!==approvalText(task)?'telegram_message_text':
+        !this.validMarkup(query.message,task)?'telegram_message_buttons':'';
+      if(mismatch){
+        console.warn(JSON.stringify({event:'telegram_approval_callback_rejected',task:parsed.task,reason:mismatch}));
         if(record&&task&&parsed.expiry<=now)await this.edit(task,record,'expired').catch(()=>{});
         return;
       }
