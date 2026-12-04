@@ -187,7 +187,7 @@ function interactionPage(ctx, { title, subtitle, body, status=200, ownerControls
   ctx.body=page.html;
 }
 function loginPage(ctx, error='', status=200) {
-  return interactionPage(ctx,{title:'Sign in to Hermes',subtitle:'Your private identity.',body:loginBody(ctx.params.uid,error),status});
+  return interactionPage(ctx,{title:'Sign in to Coneale',subtitle:'Your private identity.',body:loginBody(ctx.params.uid,error),status});
 }
 router.get('/auth/interaction/:uid', async (ctx) => {
   const details = await provider.interactionDetails(ctx.req, ctx.res);
@@ -265,7 +265,7 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
     await provider.interactionFinished(ctx.req,ctx.res,{consent:{grantId}},{mergeWithLastSubmission:true});
   } catch (error) {
     console.error(JSON.stringify({event:'consent_failed',request_id:requestId(ctx),error:error?.name||'Error'}));
-    return interactionPage(ctx,{title:'Authorization interrupted',subtitle:'Try again.',body:'<div class="panel"><p>Hermes could not finish the consent request. Return to ChatGPT and reconnect to retry safely.</p></div>',status:503});
+    return interactionPage(ctx,{title:'Authorization interrupted',subtitle:'Try again.',body:'<div class="panel"><p>Coneale could not finish the consent request. Return to ChatGPT and reconnect to retry safely.</p></div>',status:503});
   }
 });
 router.post('/auth/interaction/:uid/deny', async (ctx) => {

@@ -1,5 +1,5 @@
 [Unit]
-Description=Personal AI MCP Protocol Adapter
+Description=Coneale MCP Protocol Adapter (legacy unit name)
 After=personal-ai-api.service
 Requires=personal-ai-api.service
 StartLimitIntervalSec=10min
@@ -27,3 +27,4 @@ MemoryDenyWriteExecute=true
 
 [Install]
 WantedBy=multi-user.target
+Alias=coneale-mcp.service

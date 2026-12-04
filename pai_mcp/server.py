@@ -18,6 +18,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from pai_mcp.instructions import BRAIN_INSTRUCTIONS
 from control_plane.execution_placement import is_control_plane_node_id, PLACEMENT_ERROR, PLACEMENT_POLICY, NO_WORKERS
+from control_plane.config import api_base_url
 from pai_mcp.integrations import available_integrations, call_readonly
 from pai_mcp.integrations import call_box_probe
 from pai_mcp.hermes_sessions import list_native_conversations as _list_native_conversations
@@ -79,10 +80,10 @@ def _mcp_transport_security() -> TransportSecuritySettings:
 api_token_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "pai_mcp_token", default=None
 )
-API_URL = os.environ.get("PAI_API_URL", "https://api.hermes.bchbenjamin.in").rstrip("/")
+API_URL = api_base_url()
 HTTP_TRUST_ENV = os.environ.get("PAI_HTTP_TRUST_ENV", "false").lower() == "true"
 server = FastMCP(
-    "Personal AI Infrastructure",
+    "Coneale Personal AI",
     instructions=BRAIN_INSTRUCTIONS,
     host=os.environ.get("PAI_MCP_HOST", "127.0.0.1"),
     port=int(os.environ.get("PAI_MCP_PORT", "8765")),
@@ -97,6 +98,17 @@ def _token() -> str:
     if not token:
         raise RuntimeError("No Personal AI API bearer token is available")
     return token
+
+
+def _helper_launcher(product_name: str, legacy_name: str) -> list[str]:
+    """Prefer a Coneale command alias and fall back to the installed legacy name."""
+    script = (
+        "import os,sys; base=os.path.expanduser('~/.local/bin/'); "
+        "names=sys.argv[1:3]; args=sys.argv[3:]; "
+        "p=next((base+n for n in names if os.path.isfile(base+n)), base+names[-1]); "
+        "os.execv(p,[p,*args])"
+    )
+    return ["python3", "-c", script, product_name, legacy_name]
 
 
 def _api(
@@ -204,8 +216,7 @@ def submit_task(
 
 def _browser_task(node_id: str, argv: list[str]) -> dict[str, Any]:
     # Preserve existing terminal scope and approval enforcement.
-    launcher = ["python3", "-c",
-        "import os,sys; p=os.path.expanduser('~/.local/bin/hermes-browser'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher = _helper_launcher("coneale-browser", "hermes-browser")
     return submit_task(node_id, "exec", {"argv":launcher+argv,"timeout":120})
 
 
@@ -256,7 +267,7 @@ def desktop_action(node_id: str, action: Literal["windows","apps","focus","state
     if len(encoded.encode())>12000:raise ValueError("Desktop arguments exceed limit")
     if action not in {"windows","apps","focus","state","click","type","key","scroll","drag","screenshot","doctor"}:
         raise ValueError("Unsupported desktop action")
-    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher=_helper_launcher("coneale-desktop", "hermes-desktop")
     return submit_task(node_id,"exec",{"argv":launcher+[action,encoded],"timeout":45})
 
 
@@ -270,7 +281,7 @@ def desktop_plan(node_id: str, window_title: str, steps: list[dict[str, Any]], s
         raise ValueError("Exact title and 1–6 steps required")
     encoded=json.dumps({"window_title":window_title,"steps":steps,"screenshot":screenshot},ensure_ascii=False)
     if len(encoded.encode())>12000:raise ValueError("Plan exceeds limit")
-    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher=_helper_launcher("coneale-desktop", "hermes-desktop")
     return submit_task(node_id,"exec",{"argv":launcher+["plan",encoded],"timeout":115})
 
 
@@ -289,7 +300,7 @@ def file_action(node_id: str, action: Literal["list","read","write","edit","mkdi
         raise ValueError("Unsupported file operation")
     encoded=json.dumps(arguments,ensure_ascii=False)
     if len(encoded.encode())>12000:raise ValueError("File arguments exceed limit")
-    launcher=["python3","-c","import os,sys; p=os.path.expanduser('~/.local/bin/hermes-files'); os.execv(p,[p,*sys.argv[1:]])"]
+    launcher=_helper_launcher("coneale-files", "hermes-files")
     return submit_task(node_id,"exec",{"argv":launcher+[action,root,path,encoded],"timeout":30})
 
 
@@ -304,7 +315,16 @@ def desktop_result(task_id: str) -> list[TextContent | ImageContent]:
         return [TextContent(type="text",text=json.dumps({"status":task.get("status"),"error":task.get("error")}))]
     payload=task.get("payload") or {}
     argv=payload.get("argv") or []
-    if not isinstance(argv,list) or len(argv)!=5 or "hermes-desktop" not in argv[2]:
+    legacy_controller = (
+        isinstance(argv, list) and len(argv) == 5
+        and isinstance(argv[2], str) and "hermes-desktop" in argv[2]
+    )
+    coneale_controller = (
+        isinstance(argv, list) and len(argv) == 7
+        and argv[:2] == ["python3", "-c"]
+        and argv[3:5] == ["coneale-desktop", "hermes-desktop"]
+    )
+    if not (legacy_controller or coneale_controller):
         raise ValueError("Not a desktop controller task")
     data=json.loads(task["result"]["stdout"])
     image=data.pop("image",None)

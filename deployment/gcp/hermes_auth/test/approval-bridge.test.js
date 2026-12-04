@@ -9,6 +9,7 @@ const config={token:'fixture',botToken:'fixture',chatId:'1',origin:'https://exam
 const ok=data=>({ok:true,json:async()=>data});
 test('notification has scoped review links and excludes command payload',()=>{
  const msg=notice(task,config.origin,config.chatId);
+ assert.match(msg.text,/Coneale external task awaiting owner approval/);
  assert.equal(msg.reply_markup.inline_keyboard[0].length,2);
  assert.match(msg.reply_markup.inline_keyboard[0][0].url,/intent=approve$/);
  assert.match(msg.reply_markup.inline_keyboard[0][1].url,/intent=deny$/);

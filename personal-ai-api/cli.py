@@ -10,6 +10,7 @@ import httpx
 
 from control_plane.authentication.tokens import TokenManager
 from control_plane.authorization.scopes import ALL_SCOPES
+from control_plane.config import api_base_url
 from control_plane.storage import get_store
 
 TEXT_EXTENSIONS = {
@@ -89,9 +90,7 @@ def _index_document(title: str, body: str, source: str) -> str:
     if len(body.encode("utf-8")) > 1_000_000:
         raise SystemExit("Context document exceeds 1 MiB")
     token = _context_token()
-    api_url = os.environ.get("PAI_API_URL", "https://api.hermes.bchbenjamin.in").rstrip(
-        "/"
-    )
+    api_url = api_base_url()
     trust_env = os.environ.get("PAI_HTTP_TRUST_ENV", "false").lower() == "true"
     with httpx.Client(timeout=30, trust_env=trust_env) as client:
         response = client.post(

@@ -24,7 +24,11 @@ activates the exact requested window, requires the backend's fresh
 sends the requested action over wlroots virtual input. It never retries an
 action after dispatch.
 
-Controller ~/.local/bin/hermes-desktop, source integrations/desktop/controller.py.
+Controller ~/.local/bin/hermes-desktop, with the Coneale compatibility
+command ~/.local/bin/coneale-desktop installed by
+`deployment/install/install-coneale-command-aliases.sh`; source
+integrations/desktop/controller.py. The MCP launcher prefers the Coneale
+alias and falls back to the legacy helper name without replacing either.
 Live acceptance: window listing, bounded screenshot, exact window focus,
 Wayland keyboard input into a temporary terminal fixture and verified
 temporary file creation. Full click/drag/accessibility and real LinkedIn

@@ -1,5 +1,5 @@
 [Unit]
-Description=Personal AI API (portable cloud control plane)
+Description=Coneale API (portable cloud control plane; legacy unit name)
 After=network-online.target
 Wants=network-online.target
 
@@ -23,3 +23,4 @@ MemoryDenyWriteExecute=true
 
 [Install]
 WantedBy=multi-user.target
+Alias=coneale-api.service

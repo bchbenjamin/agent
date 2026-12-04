@@ -67,6 +67,14 @@ def test_desktop_result_image_content(monkeypatch):
     assert out[1].type=="image" and out[1].data==jpeg
     assert json.loads(out[0].text)["image_metadata"]["capture_width"]==1440
 
+def test_coneale_desktop_result_accepts_branded_launcher(monkeypatch):
+    monkeypatch.setattr(m,"get_task",lambda task_id:{"status":"completed","payload":{"argv":[
+        "python3","-c","import os,sys; base=os.path.expanduser('~/.local/bin/')",
+        "coneale-desktop","hermes-desktop","screenshot","{}"
+    ]},"result":{"stdout":json.dumps({"ok":True})}})
+    out=m.desktop_result("task")
+    assert json.loads(out[0].text)["ok"] is True
+
 def test_discovery_scope_and_routes(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read","terminal:execute"]})
     r=m.discover_addons("desktop")
