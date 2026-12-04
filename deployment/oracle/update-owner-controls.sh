@@ -242,14 +242,36 @@ except Exception:
     raise SystemExit("Could not verify that private Telegram chat. Open the existing bot and verify the ID.")
 print("Owner private Telegram chat verified.")
 PY
-# Dedicated non-external identity, scoped only to owner task decisions.
-# Never send this credential to a chatbot or put it in environment output.
-issued=1
-runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli issue-token \
- --client-id "$client" --client-type admin --user owner --scopes tasks:approve > "$backup/new-api-token"
-[[ -s "$backup/new-api-token" ]]
-install -o root -g hermes-auth -m 0640 "$backup/new-api-token" "$approvalfile"
-rm -f "$backup/new-api-token"
+# Preserve the active approval credential when it already has the exact
+# private service identity and one required scope. Rotating it on every
+# upgrade would invalidate persisted Telegram callback state and could
+# duplicate a still-pending notification.
+reuse_approval=0
+if [[ -e "$approvalfile" ]]; then
+ [[ -f "$approvalfile" && ! -L "$approvalfile" && $(stat -c '%u:%g:%a' "$approvalfile") == "0:$(getent group hermes-auth | cut -d: -f3):640" ]] || { echo 'Existing approval credential file has unsafe ownership or permissions; stop for owner review.' >&2; false; }
+ if python3 - "$approvalfile" <<'PY'
+import json,pathlib,sys,urllib.request
+try:
+    token=pathlib.Path(sys.argv[1]).read_text().strip()
+    req=urllib.request.Request("http://127.0.0.1:8000/v1/auth/me",headers={"Authorization":"Bearer "+token})
+    with urllib.request.urlopen(req,timeout=6) as r: data=json.load(r)
+    if not str(data.get("client_id","")).startswith("owner-approval-bridge-") or data.get("client_type")=="external-brain" or set(data.get("scopes",[]))!={"tasks:approve"}:
+        raise ValueError()
+except Exception:
+    raise SystemExit(1)
+PY
+ then reuse_approval=1; fi
+fi
+if [[ "$reuse_approval" == 0 ]]; then
+ # Dedicated non-external identity, scoped only to owner task decisions.
+ # Never send this credential to a chatbot or put it in environment output.
+ issued=1
+ runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli issue-token \
+  --client-id "$client" --client-type admin --user owner --scopes tasks:approve > "$backup/new-api-token"
+ [[ -s "$backup/new-api-token" ]]
+ install -o root -g hermes-auth -m 0640 "$backup/new-api-token" "$approvalfile"
+ rm -f "$backup/new-api-token"
+fi
 for f in "${api_files[@]}"; do
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"
 done

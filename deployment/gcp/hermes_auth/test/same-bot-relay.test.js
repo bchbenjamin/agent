@@ -90,6 +90,27 @@ test('uncertain sendMessage is recorded durably and never duplicated after resta
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
+test('concurrent approvals remain bound to their own task and Telegram message',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'coneale-approval-concurrent-'));
+ try{
+  const first=newTask(),second={...newTask(),task_id:'task_'+'2'.repeat(24),payload:{command:'printf second'}};
+  const tasks=[first,second],statuses=new Map(tasks.map(task=>[task.task_id,'approval_required'])),messageIds=new Map();let nextMessage=10;const methods=[];
+  const bridge={token:key,botToken:bot,chatId:owner,origin:'https://example.test',pending:async()=>tasks.filter(task=>statuses.get(task.task_id)==='approval_required'),
+   resolve:async(id,intent)=>{statuses.set(id,intent==='approve'?'queued':'cancelled');return {task_id:id,approved:intent==='approve',status:statuses.get(id)};},
+   status:async(id)=>({task_id:id,status:statuses.get(id),operation:'shell',exit_code:0})};
+  const fetcher=async(url,opts)=>{const method=url.split('/').at(-1),body=JSON.parse(opts.body);methods.push({method,body});
+   const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:method==='sendMessage'?(messageIds.set(body.text.includes('second')?second.task_id:first.task_id,++nextMessage),{message_id:nextMessage,chat:{id:123}}):true;
+   return {status:200,json:async()=>({ok:true,result})};};
+  const relay=new SameBotRelay({bridge,stateFile:join(dir,'state.json'),fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
+  assert.equal(methods.filter(item=>item.method==='sendMessage').length,2);
+  const decisions=tasks.map((task,index)=>callback(task,approvalButton(key,task,index===0?'a':'d'),{message:{message_id:messageIds.get(task.task_id)}}));
+  await Promise.all(decisions.map(query=>relay.decision(query)));
+  assert.equal(statuses.get(first.task_id),'queued');assert.equal(statuses.get(second.task_id),'cancelled');
+  assert.equal(methods.filter(item=>item.method==='editMessageText').length,2);
+  assert.deepEqual(new Set(methods.filter(item=>item.method==='editMessageText').map(item=>item.body.message_id)),new Set(messageIds.values()));
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
 test('unauthorized accounts, groups, forged action, edited message and expired buttons never resolve',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'coneale-approval-reject-'));
  try{

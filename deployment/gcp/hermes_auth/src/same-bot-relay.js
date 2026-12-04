@@ -73,7 +73,9 @@ export class SameBotRelay {
   async call(method,body={}){
     const {status,envelope}=await this.telegram(method,body);
     if(status===429)this.nextAttempt=Date.now()+1000*Math.min(3600,Math.max(15,Number(envelope.parameters?.retry_after)||60));
-    if(status!==200||envelope.ok!==true)throw new Error('Telegram '+method+' failed');
+    if(status!==200||envelope.ok!==true){
+      const error=new Error('Telegram '+method+' rejected the request');error.responseStatus=status;throw error;
+    }
     return envelope.result;
   }
   async init(){
@@ -126,7 +128,8 @@ export class SameBotRelay {
     this.busy=true;
     try{
       const tasks=await this.bridge.pending();
-      for(const t of tasks.filter(x=>this.canNotify(x)).slice(0,5)){
+      let newNotices=0;
+      for(const t of tasks.filter(x=>this.canNotify(x))){
         const digest=taskDigest(t),expiry=approvalExpiry(t);
         const existing=this.sent.get(t.task_id);
         if(existing){
@@ -145,7 +148,12 @@ export class SameBotRelay {
           }
           continue;
         }
+        if(newNotices>=5||this.sent.size>=200){
+          if(this.sent.size>=200)console.warn(JSON.stringify({event:'approval_notification_state_capacity'}));
+          break;
+        }
         if(expiry<=Math.floor(Date.now()/1000))continue;
+        newNotices++;
         // Telegram has no idempotency key for sendMessage. Persist an outbox
         // marker first; after an uncertain disconnect, never send a duplicate.
         // The owner portal remains available if delivery cannot be reconciled.
@@ -153,7 +161,14 @@ export class SameBotRelay {
         this.sent.set(t.task_id,record);await this.persist();
         let message;
         try{message=await this.call('sendMessage',{chat_id:this.owner,text:approvalText(t),link_preview_options:{is_disabled:true},reply_markup:this.markup(t)});}
-        catch{console.warn(JSON.stringify({event:'approval_notification_uncertain',task:t.task_id}));continue;}
+        catch(error){
+          if(Number.isInteger(error?.responseStatus)){
+            this.sent.delete(t.task_id);await this.persist();
+            if(this.nextAttempt<=Date.now())this.nextAttempt=Date.now()+60000;
+            console.warn(JSON.stringify({event:'approval_notification_rejected',task:t.task_id,http_status:error.responseStatus}));
+          }else console.warn(JSON.stringify({event:'approval_notification_uncertain',task:t.task_id}));
+          continue;
+        }
         if(!Number.isSafeInteger(message?.message_id)||message.message_id<=0||String(message.chat?.id)!==this.owner){console.warn(JSON.stringify({event:'approval_notification_unconfirmed',task:t.task_id}));continue;}
         record.messageId=message.message_id;record.status='pending';record.displayedStatus='pending';await this.persist();
         await this.persist();
