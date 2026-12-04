@@ -177,7 +177,6 @@ export class SameBotRelay {
         }
         if(!Number.isSafeInteger(message?.message_id)||message.message_id<=0||String(message.chat?.id)!==this.owner){console.warn(JSON.stringify({event:'approval_notification_unconfirmed',task:t.task_id}));continue;}
         record.messageId=message.message_id;record.status='pending';record.displayedStatus='pending';await this.persist();
-        await this.persist();
       }
       await this.advanceOutcomes();
       while(this.sent.size>200){

@@ -32,6 +32,18 @@ _SECRET_ASSIGNMENT = re.compile(
 )
 
 
+def _contains_secret_key(value: Any) -> bool:
+    """Reject credentials anywhere in a payload shown to the owner for approval."""
+    if isinstance(value, dict):
+        return any(
+            _SECRET_KEY.search(str(key)) or _contains_secret_key(nested)
+            for key, nested in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_contains_secret_key(item) for item in value)
+    return False
+
+
 class TaskCreate(BaseModel):
     target_node: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9._-]+$")
     operation: str = Field(min_length=1, max_length=80)
@@ -151,7 +163,7 @@ def submit_task(
             raise HTTPException(413, "Approval payload is too large for safe single-message review; split the request")
         if len(client["client_id"]) > 160 or len(client["user"]) > 160:
             raise HTTPException(413, "Requester identity is too long for safe approval-message review")
-        if any(_SECRET_KEY.search(str(key)) for key in body.payload):
+        if _contains_secret_key(body.payload):
             raise HTTPException(400, "Approval payload must reference managed secrets, not contain credentials")
         payload_text = json.dumps(body.payload, ensure_ascii=False)
         if _SECRET_ASSIGNMENT.search(payload_text) or _SECRET_ASSIGNMENT.search(reason) or _SECRET_ASSIGNMENT.search(consequences):
