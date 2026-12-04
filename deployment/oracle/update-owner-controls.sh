@@ -22,6 +22,7 @@ authenv=/etc/hermes-auth/hermes-auth.env
 apienv=/etc/personal-ai/api.env
 approvalfile=/etc/hermes-auth/approval-api-token
 botfile=/etc/hermes-auth/approval-telegram-token
+routinebotfile=/etc/hermes-auth/routine-approval-telegram-token
 node=/opt/node-v24.22.3-linux-x64/bin/node
 [[ -x "$node" && -x "$api/.venv/bin/python" && -f "$authenv" && -f "$apienv" ]]
 for unit in personal-ai-api personal-ai-mcp hermes-auth; do systemctl is-active --quiet "$unit"; done
@@ -30,6 +31,7 @@ cmp -s "$stage/deployment/gcp/hermes_auth/package-lock.json" "$auth/package-lock
   echo 'OAuth dependency lockfile differs. Stop and review the release dependency changes.' >&2; exit 1;
 }
 api_files=(
+ control-plane/approval_policy.py
  control-plane/authorization/scopes.py
  control-plane/execution_placement.py
  control-plane/owner_maintenance.py
@@ -42,7 +44,7 @@ api_files=(
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
 )
-auth_files=(approval-bridge.js interaction-ui.js policy.js server.js)
+auth_files=(approval-bridge.js telegram-approval-bot.js interaction-ui.js policy.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]
@@ -96,6 +98,16 @@ PY
  fi
  [[ "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo 'Invalid token format.' >&2; exit 1; }
 fi
+# An optional, separate approval bot is the only process polling its token.
+# Never reuse the existing model-facing Hermes bot credential.
+routine_bot_token=''
+if [[ -e "$routinebotfile" ]]; then
+ [[ -f "$routinebotfile" && ! -L "$routinebotfile" && $(stat -c %u "$routinebotfile") == 0 ]] || exit 1
+else
+ read -r -s -p 'Dedicated approval bot token (hidden; Enter to configure later): ' routine_bot_token
+ printf '\n'
+ [[ -z "$routine_bot_token" || "$routine_bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo 'Invalid approval bot token format.' >&2; exit 1; }
+fi
 read -r -p 'Your verified private Telegram chat ID (positive numeric ID): ' chat
 [[ "$chat" =~ ^[1-9][0-9]{0,19}$ ]] || { echo 'A private owner chat ID is required.' >&2; exit 1; }
 backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
@@ -121,7 +133,7 @@ if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; the
  firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
 fi
 echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
-paths=("$authenv" "$apienv" "$approvalfile" "$botfile")
+paths=("$authenv" "$apienv" "$approvalfile" "$botfile" "$routinebotfile")
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done
 for p in "${paths[@]}"; do
@@ -241,6 +253,43 @@ except Exception:
     raise SystemExit("Could not verify that private Telegram chat. Open the existing bot and verify the ID.")
 print("Owner private Telegram chat verified.")
 PY
+# Configure direct buttons only for a distinct, dedicated bot that can reach
+# the verified owner. Keep the original link-based bot as a recovery path.
+if [[ -n "$routine_bot_token" ]]; then
+ printf '%s\n' "$routine_bot_token" > "$backup/new-routine-bot-token"
+ unset routine_bot_token
+ install -o root -g hermes-auth -m 0640 "$backup/new-routine-bot-token" "$routinebotfile"
+ rm -f "$backup/new-routine-bot-token"
+fi
+if [[ -f "$routinebotfile" ]]; then
+ python3 - "$botfile" "$routinebotfile" "$chat" <<'PY'
+import json,pathlib,sys,urllib.parse,urllib.request
+def request(token,method,**args):
+    req=urllib.request.Request("https://api.telegram.org/bot"+token+"/"+method,data=urllib.parse.urlencode(args).encode())
+    with urllib.request.urlopen(req,timeout=12) as response:
+        data=json.load(response)
+    if not data.get("ok"):
+        raise ValueError()
+    return data["result"]
+try:
+    primary,secondary=(pathlib.Path(p).read_text().strip() for p in sys.argv[1:3])
+    if not primary or not secondary or primary==secondary:
+        raise ValueError()
+    a,b=request(primary,"getMe"),request(secondary,"getMe")
+    if not a.get("is_bot") or not b.get("is_bot") or a["id"]==b["id"]:
+        raise ValueError()
+    if request(secondary,"getWebhookInfo").get("url")!="":
+        raise ValueError()
+    chat=request(secondary,"getChat",chat_id=sys.argv[3])
+    if chat.get("type")!="private" or str(chat["id"])!=sys.argv[3]:
+        raise ValueError()
+except Exception:
+    raise SystemExit("Dedicated approval bot verification failed. Use a distinct bot without a webhook, and start its private chat before installation.")
+print("Dedicated approval bot and private owner chat verified.")
+PY
+else
+ echo 'Dedicated approval bot not configured; existing Telegram review links remain available.'
+fi
 # Dedicated non-external identity, scoped only to owner task decisions.
 # Never send this credential to a chatbot or put it in environment output.
 issued=1
@@ -279,6 +328,7 @@ update(sys.argv[1],{
  "PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE":"/etc/hermes-auth/approval-telegram-token",
  "PAI_APPROVAL_TELEGRAM_OWNER_CHAT":sys.argv[3],
  "PAI_APPROVAL_STATE_FILE":"/var/lib/hermes-auth/approval-notifications.json",
+ "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"/etc/hermes-auth/routine-approval-telegram-token" if pathlib.Path("/etc/hermes-auth/routine-approval-telegram-token").is_file() else "",
 })
 update(sys.argv[2],{"PAI_OWNER_APPROVAL_URL":"https://relay-gcp.bchbenjamin.in/pi/auth/approvals"})
 PY
@@ -306,7 +356,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v3 && probe_portal private && probe_portal public; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v4 && probe_portal private && probe_portal public; then
   healthy=1; break
  fi
  sleep 2
@@ -315,7 +365,7 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v3 || true
+  probe_auth_health owner-controls-v4 || true
   probe_portal private || true
   probe_portal public || true
   false
