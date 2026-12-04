@@ -54,8 +54,12 @@ Use the current screenshot and title; never guess.
 ## Cloud clients
 
 MCP source registers desktop_action(node_id, action, arguments) and
-desktop_result(task_id). The latter returns actual MCP ImageContent plus
-dimensions for screenshots; node task access checks remain enforced.
+desktop_result(task_id). Both that tool and get_task return actual MCP
+ImageContent for a verified completed desktop screenshot, rather than putting
+base64 in text; node task access checks remain enforced. The public endpoint
+initialized and returned 24 tools in a live test on 2026-12-04. The currently
+connected ChatGPT tool wrapper still exposes a smaller cached set; refresh its
+schema before assuming every public MCP tool is available in that wrapper.
 discover_addons(query) searches the reviewed scoped capability catalog and
 returns exact invocation routes. client_capabilities advertises discovery;
 initialization instructions require relevant add-ons before ad hoc shell
@@ -74,10 +78,10 @@ This focused upgrade backs up installed MCP source, installs reviewed tool,
 instruction, catalog and skill files, checks registration, restarts only
 the external MCP service, and checks unauthenticated rejection. Existing
 API, node, OAuth, integration adapters and token files are preserved.
-Beeper socket migration is separate. Verify authenticated tools/list and
-desktop_action/desktop_result from external client after upgrade. Current
-production service still exposes the previous tool set; local owner upgrade
-is required because remote privileged installation is restricted.
+Beeper socket migration is separate. Production updates are applied through
+the Oracle owner-maintenance deployment path after approval; do not run this
+Pi-targeted installer against Oracle. Verify authenticated tools/list and
+desktop_action/desktop_result after the approved upgrade.
 
 ## Alternatives reviewed
 

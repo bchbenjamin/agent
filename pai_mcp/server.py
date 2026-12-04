@@ -304,37 +304,66 @@ def file_action(node_id: str, action: Literal["list","read","write","edit","mkdi
     return submit_task(node_id,"exec",{"argv":launcher+[action,root,path,encoded],"timeout":30})
 
 
+def _is_desktop_controller_task(task: dict[str, Any]) -> bool:
+    payload=task.get("payload") or {}
+    argv=payload.get("argv") or []
+    if not isinstance(argv, list) or not argv or not all(isinstance(value, str) for value in argv):
+        return False
+    direct_controller = (
+        isinstance(argv, list) and len(argv) >= 2
+        and Path(argv[0]).name in {"coneale-desktop", "hermes-desktop"}
+    )
+    coneale_controller = (
+        isinstance(argv, list) and len(argv) >= 6
+        and argv[:2] == ["python3", "-c"]
+        and "base=os.path.expanduser('~/.local/bin/')" in argv[2]
+        and argv[3:5] == ["coneale-desktop", "hermes-desktop"]
+    )
+    legacy_controller = (
+        isinstance(argv, list) and len(argv) == 5
+        and argv[:2] == ["python3", "-c"]
+        and argv[2] == "import os,sys; p=os.path.expanduser('~/.local/bin/hermes-desktop'); os.execv(p,[p,*sys.argv[1:]])"
+    )
+    return task.get("operation") == "exec" and (direct_controller or coneale_controller or legacy_controller)
+
+
+def _desktop_screenshot(task: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
+    """Return metadata and validated JPEG bytes only for an owned desktop screenshot task."""
+    if not _is_desktop_controller_task(task):
+        return None
+    argv=(task.get("payload") or {}).get("argv") or []
+    action_index = 1 if Path(argv[0]).name in {"coneale-desktop", "hermes-desktop"} else (3 if len(argv) == 5 else 5)
+    if len(argv) <= action_index or argv[action_index] != "screenshot":
+        return None
+    if task.get("status") != "completed":
+        return None
+    data=json.loads(task["result"]["stdout"])
+    image=data.pop("image",None)
+    if not image:
+        return None
+    encoded=image.pop("base64",None)
+    if not isinstance(encoded,str) or image.get("mime")!="image/jpeg" or len(encoded)>24000 or not base64.b64decode(encoded,validate=True).startswith(b"\xff\xd8"):
+        raise ValueError("Invalid desktop image")
+    data["image_metadata"]=image
+    return data, encoded
+
+
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def desktop_result(task_id: str) -> list[TextContent | ImageContent]:
     """Read an owned desktop task, including a real MCP image for screenshots.
     Poll until complete. For a crop, add region_x/y to the image coordinate scaled by region_width/height divided by image_width/height. For a full image use capture_width/height.
     Do not repeat input actions while a task is pending.
     """
-    task=get_task(task_id)
+    task=_api("GET", f"/v1/tasks/{quote(task_id, safe='')}")
     if task.get("status")!="completed":
         return [TextContent(type="text",text=json.dumps({"status":task.get("status"),"error":task.get("error")}))]
-    payload=task.get("payload") or {}
-    argv=payload.get("argv") or []
-    legacy_controller = (
-        isinstance(argv, list) and len(argv) == 5
-        and isinstance(argv[2], str) and "hermes-desktop" in argv[2]
-    )
-    coneale_controller = (
-        isinstance(argv, list) and len(argv) == 7
-        and argv[:2] == ["python3", "-c"]
-        and argv[3:5] == ["coneale-desktop", "hermes-desktop"]
-    )
-    if not (legacy_controller or coneale_controller):
-        raise ValueError("Not a desktop controller task")
-    data=json.loads(task["result"]["stdout"])
-    image=data.pop("image",None)
-    if image:
-        encoded=image.pop("base64")
-        if image.get("mime")!="image/jpeg" or len(encoded)>24000 or not base64.b64decode(encoded,validate=True).startswith(b"\xff\xd8"):
-            raise ValueError("Invalid desktop image")
-        data["image_metadata"]=image
+    result=_desktop_screenshot(task)
+    if result:
+        data, encoded=result
         return [TextContent(type="text",text=json.dumps(data)),ImageContent(type="image",data=encoded,mimeType="image/jpeg")]
-    return [TextContent(type="text",text=json.dumps(data,ensure_ascii=False))]
+    if _is_desktop_controller_task(task):
+        return [TextContent(type="text",text=task.get("result",{}).get("stdout", ""))]
+    raise ValueError("Not a desktop controller task")
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -433,9 +462,16 @@ def read_owner_soul() -> dict[str, Any]:
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def get_task(task_id: str) -> dict[str, Any]:
-    """Retrieve task status and execution result."""
-    return _api("GET", f"/v1/tasks/{quote(task_id, safe='')}")
+def get_task(task_id: str):
+    """Retrieve task status and execution result. Desktop screenshots return native MCP image content."""
+    task = _api("GET", f"/v1/tasks/{quote(task_id, safe='')}")
+    screenshot = _desktop_screenshot(task)
+    if screenshot:
+        data, encoded = screenshot
+        summary = {key: task[key] for key in ("task_id", "status", "operation", "target_node", "created_at", "completed_at") if key in task}
+        summary["screenshot"] = data.get("image_metadata", {})
+        return [TextContent(type="text", text=json.dumps(summary)), ImageContent(type="image", data=encoded, mimeType="image/jpeg")]
+    return task
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
