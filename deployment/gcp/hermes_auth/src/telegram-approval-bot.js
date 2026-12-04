@@ -5,7 +5,8 @@ import { readFile, writeFile, rename } from 'node:fs/promises';
 import { validTask, taskDigest, approvalPath } from './approval-bridge.js';
 
 export function routineNoticeEligible(task) {
-  return task?.approval_level==='routine' && validTask(task.task_id)
+  return task?.approval_level==='routine' && task.payload && typeof task.payload==='object' && validTask(task.task_id)
+    && !/credential|password|secret|api[_-]?key|token|\.env|\.ssh|private[_-]?key/i.test(JSON.stringify(task.payload))
     && Buffer.byteLength(JSON.stringify(task.payload),'utf8')<=1800
     && Buffer.byteLength(String(task.client_id),'utf8')<=240
     && Buffer.byteLength(String(task.target_node),'utf8')<=160;
