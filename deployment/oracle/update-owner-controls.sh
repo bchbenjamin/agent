@@ -30,6 +30,7 @@ cmp -s "$stage/deployment/gcp/hermes_auth/package-lock.json" "$auth/package-lock
   echo 'OAuth dependency lockfile differs. Stop and review the release dependency changes.' >&2; exit 1;
 }
 api_files=(
+ control-plane/authorization/scopes.py
  control-plane/execution_placement.py
  control-plane/owner_maintenance.py
  control-plane/storage.py
@@ -305,7 +306,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v2 && probe_portal private && probe_portal public; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v3 && probe_portal private && probe_portal public; then
   healthy=1; break
  fi
  sleep 2
@@ -314,7 +315,7 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v2 || true
+  probe_auth_health owner-controls-v3 || true
   probe_portal private || true
   probe_portal public || true
   false

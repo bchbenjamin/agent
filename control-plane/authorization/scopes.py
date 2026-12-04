@@ -177,6 +177,108 @@ def is_trusted_execution_client(
     )
 
 
+def _literal_inspection_chain(command: str) -> bool:
+    """Recognize a deliberately small, non-mutating inspection grammar.
+
+    Only used to distinguish inert arguments from high-impact keywords for an
+    already owner-trusted client. Not a shell sandbox or a trust grant. Unknown
+    syntax retains the existing conservative approval decision.
+    """
+    import shlex
+
+    if not command or len(command) > 16384 or any(c in command for c in "$\x60\r\n\x00"):
+        return False
+    quote = None
+    escaped = False
+    for ch in command:
+        if escaped:
+            if ch not in "()":
+                return False
+            escaped = False
+        elif quote:
+            if ch == quote:
+                quote = None
+            elif quote == '"' and ch == "\\":
+                return False
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "\\":
+            escaped = True
+        elif ch in "&<>*?[]!{}#()":
+            return False
+    if quote or escaped:
+        return False
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
+    except ValueError:
+        return False
+
+    def path_arg(s):
+        return bool(re.fullmatch(r"[A-Za-z0-9_./~:+@% -]+", s)) and not s.startswith("-")
+
+    def safe_segment(a):
+        if not a:
+            return False
+        cmd, args = a[0], a[1:]
+        if cmd == "cd":
+            return len(args) == 1 and path_arg(args[0])
+        if cmd == "ls":
+            return all(path_arg(x) or bool(re.fullmatch(r"-[lAahdtrS1]+", x)) for x in args)
+        if cmd == "cat":
+            return bool(args) and all(path_arg(x) for x in args)
+        if cmd in {"head", "tail"}:
+            return all(path_arg(x) or bool(re.fullmatch(r"-[0-9]{1,5}", x)) for x in args)
+        if cmd == "systemctl":
+            return len(args) >= 3 and args[:2] == ["--user", "cat"] and all(
+                re.fullmatch(r"[A-Za-z0-9_.@-]+\.service", x) and not x.startswith("-") for x in args[2:]
+            )
+        if cmd == "git":
+            return args == ["remote", "get-url", "origin"]
+        if cmd == "grep":
+            i = 0
+            while i < len(args) and re.fullmatch(r"-[nEiFivcHh]+", args[i]):
+                i += 1
+            return i < len(args) and not args[i].startswith("-") and all(path_arg(x) for x in args[i+1:])
+        if cmd == "find":
+            i = 0
+            while i < len(args) and path_arg(args[i]) and args[i] not in ("(", ")"):
+                i += 1
+            if not i:
+                return False
+            while i < len(args):
+                op = args[i]
+                i += 1
+                if op in {"(", ")", "-o", "-a", "-print", "-print0"}:
+                    continue
+                if op not in {"-name", "-iname", "-type", "-printf", "-maxdepth", "-mindepth"} or i >= len(args):
+                    return False
+                value = args[i]
+                i += 1
+                if op == "-type" and value not in {"f","d","l"}:
+                    return False
+                if op in {"-maxdepth","-mindepth"} and not value.isdecimal():
+                    return False
+                if op in {"-name","-iname","-printf"} and not value:
+                    return False
+            return True
+        return False
+
+    segment = []
+    for token in tokens:
+        if token in {";", "|"}:
+            if not safe_segment(segment):
+                return False
+            segment = []
+        elif token and all(c in ";&|<>" for c in token):
+            return False
+        else:
+            segment.append(token)
+    return safe_segment(segment)
+
+
 class ScopeValidator:
     @staticmethod
     def has_scope(granted_scopes: set[str], required_scope: str) -> bool:
@@ -277,8 +379,9 @@ class ScopeValidator:
             return False
         if op == "shell":
             command = payload.get("command", "")
-            return not isinstance(command, str) or bool(
-                TRUSTED_HIGH_IMPACT_SHELL.search(command)
+            return not isinstance(command, str) or (
+                bool(TRUSTED_HIGH_IMPACT_SHELL.search(command))
+                and not _literal_inspection_chain(command)
             )
         return ScopeValidator.requires_explicit_approval(op) or (
             ScopeValidator.requires_payload_approval(op, payload)
