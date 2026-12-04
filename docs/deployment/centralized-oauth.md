@@ -61,7 +61,7 @@ Afterward verify bearer-token introspection from Pi to GCP and run a harmless MC
 
 In ChatGPT web: **Plugins → Add → Add custom MCP server**. Enter:
 
-- Name: `Hermes Personal AI`
+- Name: `Coneale Personal AI`
 - Server URL: `https://relay-gcp.bchbenjamin.in/pi/mcp/mcp`
 - Authentication: OAuth
 - Issuer: `https://relay-gcp.bchbenjamin.in/pi`

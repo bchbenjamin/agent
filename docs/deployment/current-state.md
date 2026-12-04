@@ -1,6 +1,6 @@
 # Deployment inventory and known limits
 
-Repository: https://github.com/bchbenjamin/agent
+Repository: https://github.com/bchbenjamin/coneale-infrastructure
 Updated 2026-11-30. This inventory combines live verification with explicitly
 identified deployment reports; reboot acceptance remains outstanding.
 
