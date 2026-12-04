@@ -43,7 +43,7 @@ api_files=(
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
 )
-auth_files=(approval-bridge.js telegram-approval-bot.js same-bot-relay.js interaction-ui.js policy.js server.js)
+auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]
@@ -122,7 +122,7 @@ if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; the
  firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
 fi
 echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
-paths=("$authenv" "$apienv" "$approvalfile" "$botfile")
+paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /var/lib/hermes-auth/same-bot-approvals.json)
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done
 for p in "${paths[@]}"; do
@@ -242,14 +242,36 @@ except Exception:
     raise SystemExit("Could not verify that private Telegram chat. Open the existing bot and verify the ID.")
 print("Owner private Telegram chat verified.")
 PY
-# Dedicated non-external identity, scoped only to owner task decisions.
-# Never send this credential to a chatbot or put it in environment output.
-issued=1
-runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli issue-token \
- --client-id "$client" --client-type admin --user owner --scopes tasks:approve > "$backup/new-api-token"
-[[ -s "$backup/new-api-token" ]]
-install -o root -g hermes-auth -m 0640 "$backup/new-api-token" "$approvalfile"
-rm -f "$backup/new-api-token"
+# Preserve the active approval credential when it already has the exact
+# private service identity and one required scope. Rotating it on every
+# upgrade would invalidate persisted Telegram callback state and could
+# duplicate a still-pending notification.
+reuse_approval=0
+if [[ -e "$approvalfile" ]]; then
+ [[ -f "$approvalfile" && ! -L "$approvalfile" && $(stat -c '%u:%g:%a' "$approvalfile") == "0:$(getent group hermes-auth | cut -d: -f3):640" ]] || { echo 'Existing approval credential file has unsafe ownership or permissions; stop for owner review.' >&2; false; }
+ if python3 - "$approvalfile" <<'PY'
+import json,pathlib,sys,urllib.request
+try:
+    token=pathlib.Path(sys.argv[1]).read_text().strip()
+    req=urllib.request.Request("http://127.0.0.1:8000/v1/auth/me",headers={"Authorization":"Bearer "+token})
+    with urllib.request.urlopen(req,timeout=6) as r: data=json.load(r)
+    if not str(data.get("client_id","")).startswith("owner-approval-bridge-") or data.get("client_type")=="external-brain" or set(data.get("scopes",[]))!={"tasks:approve"}:
+        raise ValueError()
+except Exception:
+    raise SystemExit(1)
+PY
+ then reuse_approval=1; fi
+fi
+if [[ "$reuse_approval" == 0 ]]; then
+ # Dedicated non-external identity, scoped only to owner task decisions.
+ # Never send this credential to a chatbot or put it in environment output.
+ issued=1
+ runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli issue-token \
+  --client-id "$client" --client-type admin --user owner --scopes tasks:approve > "$backup/new-api-token"
+ [[ -s "$backup/new-api-token" ]]
+ install -o root -g hermes-auth -m 0640 "$backup/new-api-token" "$approvalfile"
+ rm -f "$backup/new-api-token"
+fi
 for f in "${api_files[@]}"; do
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"
 done
@@ -279,7 +301,7 @@ update(sys.argv[1],{
  "PAI_APPROVAL_TOKEN_FILE":"/etc/hermes-auth/approval-api-token",
  "PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE":"/etc/hermes-auth/approval-telegram-token",
  "PAI_APPROVAL_TELEGRAM_OWNER_CHAT":sys.argv[3],
- "PAI_APPROVAL_STATE_FILE":"/var/lib/hermes-auth/approval-notifications.json",
+ "PAI_APPROVAL_STATE_FILE":"",
  "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"",
  "PAI_SAME_BOT_APPROVALS":"1",
 })
@@ -309,7 +331,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v5 && probe_portal private && probe_portal public; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v6 && probe_portal private && probe_portal public; then
   healthy=1; break
  fi
  sleep 2
@@ -318,7 +340,7 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v5 || true
+  probe_auth_health owner-controls-v6 || true
   probe_portal private || true
   probe_portal public || true
   false

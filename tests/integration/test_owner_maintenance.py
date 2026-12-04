@@ -23,8 +23,14 @@ def test_owner_maintenance_is_review_not_worker_execution(tmp_path,monkeypatch):
         assert r.status_code==202,r.text
         task=r.json(); tid=task["task_id"]
         assert task["status"]=="approval_required" and tid in task["owner_approval_url"]
+        assert task["approval_reason"] and task["approval_consequences"] and task["approval_expires_at"]
         assert c.post(f"/v1/tasks/{tid}/approve",headers=hdr).status_code==403
+        approval_client=store.issue_token("owner-approval-bridge-test","admin","owner",{"tasks:approve"})
+        approval={"Authorization":"Bearer "+approval_client}
+        assert c.get(f"/v1/tasks/{tid}/approval-status",headers=hdr).status_code==403
+        assert c.get(f"/v1/tasks/{tid}/approval-status",headers=approval).json()["status"]=="approval_required"
         assert c.post(f"/v1/tasks/{tid}/approve",headers=admin).json()["status"]=="owner_action_required"
+        assert c.get(f"/v1/tasks/{tid}/approval-status",headers=approval).json()["approved"] is True
         assert store.claim_next_task("oracle") is None
         assert store.claim_next_task("pi5") is None
         assert c.get(f"/v1/tasks/{tid}",headers=hdr).json()["owner_action_required"]

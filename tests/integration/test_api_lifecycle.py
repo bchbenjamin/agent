@@ -43,6 +43,21 @@ def test_api_node_task_approval_and_context_lifecycle(tmp_path, monkeypatch):
                 == "pi5"
             )
 
+            secret_payload = client.post(
+                "/v1/tasks",
+                headers=admin,
+                json={
+                    "target_node": "pi5",
+                    "operation": "shell",
+                    "payload": {
+                        "command": "deploy",
+                        "configuration": {"nested": [{"api_token": "synthetic-secret"}]},
+                    },
+                },
+            )
+            assert secret_payload.status_code == 400
+            assert client.get("/v1/tasks/pending-approval", headers=admin).json()["tasks"] == []
+
             submitted = client.post(
                 "/v1/tasks",
                 headers=admin,

@@ -184,6 +184,8 @@ def submit_task(
     node_id: str,
     operation: Literal["exec", "shell", "service_status", "service_restart", "owner_maintenance"],
     payload: dict[str, Any],
+    reason: str | None = None,
+    expected_consequences: str | None = None,
 ) -> dict[str, Any]:
     """Submit an authenticated task to a registered node (for example pi5).
 
@@ -210,6 +212,8 @@ def submit_task(
             "target_node": node_id,
             "operation": operation,
             "payload": payload,
+            "reason": reason,
+            "expected_consequences": expected_consequences,
         },
     )
 

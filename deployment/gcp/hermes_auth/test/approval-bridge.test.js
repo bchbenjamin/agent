@@ -1,54 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { ApprovalBridge, notice, approvalPath, taskDigest } from '../src/approval-bridge.js';
-const task={task_id:'task_'+ 'a'.repeat(24),target_node:'pi5',operation:'exec',payload:{argv:['rm','fixture']},client_id:'oauth-test',created_at:'2026-12-03',status:'approval_required',requires_approval:true,approved:false,approval_level:'critical'};
-const config={token:'fixture',botToken:'fixture',chatId:'1',origin:'https://example.test'};
-const ok=data=>({ok:true,json:async()=>data});
-test('notification has scoped review links and excludes command payload',()=>{
- const msg=notice(task,config.origin,config.chatId);
- assert.match(msg.text,/Coneale external task awaiting owner approval/);
- assert.equal(msg.reply_markup.inline_keyboard[0].length,2);
- assert.match(msg.reply_markup.inline_keyboard[0][0].url,/intent=approve$/);
- assert.match(msg.reply_markup.inline_keyboard[0][1].url,/intent=deny$/);
- assert.ok(!JSON.stringify(msg).includes('fixture'));
+import { ApprovalBridge, approvalPath, taskDigest, approvalExpiry } from '../src/approval-bridge.js';
+
+const task={task_id:'task_'+'a'.repeat(24),target_node:'pi5',operation:'shell',payload:{command:'rm fixture'},client_id:'oauth-test',user_identity:'owner',required_scope:'terminal:execute',approval_reason:'Remove a disposable fixture.',approval_consequences:'Deletes the named fixture.',created_at:new Date().toISOString(),approval_expires_at:new Date(Date.now()+15*60*1000).toISOString(),status:'approval_required',requires_approval:true,approved:false,approval_level:'critical'};
+const config={token:'fixture-owner-approval-secret',botToken:'existing-bot',chatId:'1',origin:'https://example.test'};
+const response=(data,status=200)=>({ok:status>=200&&status<300,status,json:async()=>data});
+
+test('approval integrity binds exact payload, target, requester, scope, reason, consequences and expiry',()=>{
+ const digest=taskDigest(task);
+ for(const change of [
+  {...task,payload:{command:'rm other'}},{...task,target_node:'oracle'},
+  {...task,client_id:'different-client'},{...task,user_identity:'different-user'},
+  {...task,required_scope:'services:manage'},{...task,approval_reason:'different'},
+  {...task,approval_consequences:'different'}, {...task,created_at:'2026-01-01'},
+ ])assert.notEqual(taskDigest(change),digest);
+ assert.ok(approvalExpiry(task)>Math.floor(Date.now()/1000));
  assert.throws(()=>approvalPath('../admin','approve'));
 });
-test('no mutation until explicit resolve, task digest and state verified',async()=>{
- const calls=[]; let pending=[task];
- const bridge=new ApprovalBridge({...config,fetcher:async(url,opts)=>{calls.push([url,opts.method]);return url.includes('pending-approval')?ok({tasks:pending}):ok({status:'queued'});}});
- await bridge.pending();
+
+test('single approval endpoint only accepts an exact live pending task and has no TOTP step-up input',async()=>{
+ const calls=[];let pending=[task];
+ const bridge=new ApprovalBridge({...config,fetcher:async(url,opts)=>{
+  calls.push([url,opts.method]);
+  return url.includes('pending-approval')?response({tasks:pending}):response({task_id:task.task_id,status:'queued',approved:true});
+ }});
  await assert.rejects(bridge.resolve(task.task_id,'approve','wrong'));
  await assert.rejects(bridge.resolve(task.task_id,'approve-all',taskDigest(task)));
  assert.equal(calls.filter(c=>c[1]==='POST').length,0);
- await assert.rejects(bridge.resolve(task.task_id,'approve',taskDigest(task)));
- await assert.rejects(bridge.resolve(task.task_id,'approve',taskDigest(task),{routineOnly:true,criticalAuthenticated:true}));
- assert.equal(calls.filter(c=>c[1]==='POST').length,0);
- assert.equal((await bridge.resolve(task.task_id,'approve',taskDigest(task),{criticalAuthenticated:true})).status,'queued');
- assert.match(calls.at(-1)[0],/\/approve$/);
- pending=[];
- await assert.rejects(bridge.resolve(task.task_id,'deny',taskDigest(task)));
+ const result=await bridge.resolve(task.task_id,'approve',taskDigest(task));
+ assert.equal(result.status,'queued');assert.match(calls.at(-1)[0],/\/approve$/);
+ assert.equal(calls.at(-1)[1],'POST');
+ pending=[];await assert.rejects(bridge.resolve(task.task_id,'deny',taskDigest(task)));
 });
-test('deny only calls owner cancel endpoint for selected pending task',async()=>{
- const calls=[];
- const bridge=new ApprovalBridge({...config,fetcher:async(url,opts)=>{calls.push([url,opts.method]);return url.includes('pending-approval')?ok({tasks:[task]}):ok({status:'cancelled'});}});
- assert.equal((await bridge.resolve(task.task_id,'deny',taskDigest(task))).status,'cancelled');
- assert.match(calls.at(-1)[0],/\/cancel$/);
+
+test('expired task is rejected before invoking approval API',async()=>{
+ const expired={...task,created_at:new Date(Date.now()-16*60*1000).toISOString(),approval_expires_at:new Date(Date.now()-60*1000).toISOString()};
+ const calls=[];const bridge=new ApprovalBridge({...config,fetcher:async(url,opts)=>{calls.push(opts.method);return response({tasks:[expired]});}});
+ await assert.rejects(bridge.resolve(expired.task_id,'approve',taskDigest(expired)),/expired/i);
+ assert.deepEqual(calls,['GET']);
 });
-test('retry and persistent duplicate prevention without automatic resolution',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'approval-test-'));
- try{
- let sends=0;
- const fetcher=async(url,opts)=>{
-   if(url.includes('pending-approval'))return ok({tasks:[task]});
-   assert.match(url,/sendMessage$/);
-   sends++;return sends===1?{ok:false}:ok({ok:true});
- };
- const params={...config,fetcher,stateFile:join(dir,'state.json')};
- const bridge=new ApprovalBridge(params);await bridge.load();
- await assert.rejects(bridge.tick());await bridge.tick();await bridge.tick();assert.equal(sends,2);
- const restarted=new ApprovalBridge(params);await restarted.load();await restarted.tick();assert.equal(sends,2);
- }finally{await rm(dir,{recursive:true,force:true});}
+
+test('status polling is scoped to approval service route',async()=>{
+ const calls=[];const bridge=new ApprovalBridge({...config,fetcher:async(url,opts)=>{calls.push([url,opts.method]);return response({task_id:task.task_id,status:'completed'});}});
+ assert.equal((await bridge.status(task.task_id)).status,'completed');
+ assert.match(calls[0][0],/approval-status$/);assert.equal(calls[0][1],'GET');
 });

@@ -1,6 +1,5 @@
 import Koa from 'koa';
 import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
-import { TelegramApprovalBot, routineNoticeEligible } from './telegram-approval-bot.js';
 import { SameBotRelay } from './same-bot-relay.js';
 import Router from '@koa/router';
 import bodyParser from 'koa-bodyparser';
@@ -302,8 +301,7 @@ function approvalFailure(ctx,reason,selected,status=403) {
     session:'Your owner session expired. Sign in again, then review the exact task.',
     invalid:'The approval selection was incomplete. Reopen the approval queue.',
     unresolved:'The task could not be confirmed as resolved. Reopen the queue and check its current state before deciding again.',
-    unavailable:'The approval service is temporarily unavailable.',
-    stepup:'This critical operation requires a fresh authenticator code. Open the review and enter a new code before approving.'
+    unavailable:'The approval service is temporarily unavailable.'
   };
   const link=selected?approvalPath(selected.task,selected.intent):'/pi/auth/approvals';
   return ownerPage(ctx,{title:'Decision not confirmed',subtitle:'No approval success was confirmed.',status,body:'<p class="error" role="alert">'+escapeHtml(messages[reason]||messages.unresolved)+'</p><p><a href="'+escapeHtml(link)+'">Open a fresh review</a></p>'});
@@ -350,8 +348,9 @@ router.post('/auth/sessions/logout',ctx=>{
   ctx.cookies.set(ADMIN_COOKIE,null,{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/'});
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
-// External task approvals are independent of native model/Telegram tool prompts.
-// Only the separately authenticated owner portal can resolve a task.
+// External task approvals use the authenticated owner portal or a verified
+// private Telegram callback. Telegram is a complete owner approval and does
+// not prompt for an additional TOTP code.
 const approvalTokenFile = process.env.PAI_APPROVAL_TOKEN_FILE;
 let approvalBridge = null;
 if(approvalTokenFile) try { approvalBridge = new ApprovalBridge({
@@ -359,7 +358,6 @@ if(approvalTokenFile) try { approvalBridge = new ApprovalBridge({
   botToken:process.env.PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE ? (await readFile(process.env.PAI_APPROVAL_TELEGRAM_BOT_TOKEN_FILE,'utf8')).trim() : process.env.PAI_APPROVAL_TELEGRAM_BOT_TOKEN,
   chatId:process.env.PAI_APPROVAL_TELEGRAM_OWNER_CHAT,
   origin:new URL(issuer).origin,
-  stateFile:process.env.PAI_APPROVAL_STATE_FILE || '/var/lib/hermes-auth/approval-notifications.json',
   ...(testMode && process.env.PAI_TEST_APPROVAL_API_BASE ? {apiBase:process.env.PAI_TEST_APPROVAL_API_BASE} : {}),
 }); } catch { console.warn(JSON.stringify({event:'approval_bridge_configuration_unavailable'})); }
 function selection(query) {
@@ -384,9 +382,8 @@ router.get('/auth/approvals',async ctx=>{
     const id=escapeHtml(t.task_id), payload=escapeHtml(JSON.stringify(t.payload,null,2));
     const hidden='<input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="task" value="'+id+'"><input type="hidden" name="digest" value="'+taskDigest(t)+'">';
     const critical=t.approval_level!=='routine';
-    const stepup='<div class="field"><label>Fresh authenticator code (critical approval)</label><input name="stepup" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>';
-    const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'">'+(critical&&intent==='approve'?stepup:'')+'<button type="submit" class="'+style+'">'+label+'</button></form>';
-    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><pre class="approval-payload">'+payload+'</pre><p><strong>Awaiting your decision — not approved yet.</strong></p><p>Approval level: '+(critical?'Critical — fresh authenticator code to approve':'Routine — authenticated session is sufficient')+'</p><p>Review the entire payload before deciding. '+(t.operation==='owner_maintenance'?'Approval records permission for the local administrator to deploy the reviewed release; it does not execute a command.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
+    const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'"><button type="submit" class="'+style+'">'+label+'</button></form>';
+    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><p>Reason: '+escapeHtml(String(t.approval_reason||'Not supplied'))+'</p><p>Risk: '+(critical?'High — may change system or application state.':'Moderate — bounded operation.')+'</p><p>Expected consequences: '+escapeHtml(String(t.approval_consequences||'Review the exact operation and payload.'))+'</p><pre class="approval-payload">'+payload+'</pre><p><strong>Awaiting your decision — not approved yet.</strong> Expires: '+escapeHtml(String(t.approval_expires_at||''))+'</p><p>'+ (t.operation==='owner_maintenance'?'Approval currently records owner action required; the constrained deployment executor is not yet installed.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
   }).join('');
   ownerPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p><form method="post" action="/pi/auth/approvals/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button type="submit" class="secondary">Sign out of owner approvals</button></form>'});
 });
@@ -411,16 +408,8 @@ router.post('/auth/approvals/resolve',async ctx=>{
   let task;
   try {task=(await approvalBridge.pending()).find(t=>t.task_id===selected.task);}catch{return approvalFailure(ctx,'unavailable',selected,503);}
   if(!task||taskDigest(task)!==ctx.request.body?.digest)return approvalFailure(ctx,'unresolved',selected,409);
-  const critical=task.approval_level!=='routine';
-  let criticalAuthenticated=false;
-  if(critical&&selected.intent==='approve'){
-    const owner=await authenticateOwner('totp',null,ctx.request.body?.stepup,requestId(ctx));
-    if(!owner)return approvalFailure(ctx,'stepup',selected);
-    await recordOwnerLogin(owner,requestId(ctx));
-    criticalAuthenticated=true;
-  }
   let result;
-  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest,{criticalAuthenticated});}catch{return approvalFailure(ctx,'unresolved',selected,409);}
+  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest);}catch{return approvalFailure(ctx,'unresolved',selected,409);}
   const confirmed=result?.task_id===selected.task && (selected.intent==='approve'
     ? result.approved===true && ['queued','running','completed','failed','owner_action_required'].includes(result.status)
     : result.status==='cancelled');
@@ -434,29 +423,6 @@ router.post('/auth/approvals/logout',ctx=>{
   for(const cookie of [APPROVAL_COOKIE,ADMIN_COOKIE])ctx.cookies.set(cookie,null,{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/'});
   ctx.redirect('/pi/auth/approvals');ctx.status=303;
 });
-if(approvalBridge?.botToken && approvalBridge?.chatId){
-  // A notification-state error must not take the OAuth server offline.
-  void approvalBridge.load().then(()=>{
-    const poll=()=>approvalBridge.tick().catch(()=>console.warn(JSON.stringify({event:'approval_notification_retry'})));
-    const timer=setInterval(poll,15000);timer.unref();
-    void poll();
-  }).catch(()=>console.warn(JSON.stringify({event:'approval_notification_state_unavailable'})));
-}
-// Direct callbacks are optional and use an independently configured bot.
-if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_SAME_BOT_APPROVALS!=='1'&&process.env.PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE){
-  void (async()=>{
-    const bot=new TelegramApprovalBot({
-      token:(await readFile(process.env.PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE,'utf8')).trim(),
-      primaryToken:approvalBridge.botToken,ownerId:approvalBridge.chatId,bridge:approvalBridge,
-      stateFile:'/var/lib/hermes-auth/routine-approval-bot.json',
-    });
-    await bot.init();
-    approvalBridge.shouldNotify=t=>!routineNoticeEligible(t);
-    const poll=()=>bot.tick().then(()=>{approvalBridge.shouldNotify=t=>!routineNoticeEligible(t);}).catch(()=>{approvalBridge.shouldNotify=()=>true;console.warn(JSON.stringify({event:'routine_approval_bot_retry'}));});
-    const timer=setInterval(poll,5000);timer.unref();void poll();
-    console.log(JSON.stringify({event:'routine_approval_bot_ready'}));
-  })().catch(()=>console.warn(JSON.stringify({event:'routine_approval_bot_unavailable'})));
-}
 // Local getUpdates relay only: do not mount it on the public OAuth router.
 let sameBotRelay=null;
 if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_SAME_BOT_APPROVALS==='1'){
@@ -466,8 +432,7 @@ if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_SAME_BOT_AP
     const listener=relay.server();
     await new Promise((resolve,reject)=>listener.once('error',reject).listen(18085,'127.0.0.1',resolve));
     sameBotRelay=relay;
-    approvalBridge.shouldNotify=t=>!relay.canNotify(t);
-    const tick=()=>relay.notify().then(()=>{approvalBridge.shouldNotify=t=>!relay.canNotify(t);}).catch(()=>{approvalBridge.shouldNotify=()=>true;console.warn(JSON.stringify({event:'same_bot_notice_retry'}));});
+    const tick=()=>relay.notify().catch(()=>console.warn(JSON.stringify({event:'same_bot_notice_retry'})));
     const timer=setInterval(tick,5000);timer.unref();void tick();
     console.log(JSON.stringify({event:'same_bot_approval_relay_ready'}));
   })().catch(()=>console.warn(JSON.stringify({event:'same_bot_approval_relay_unavailable'})));
@@ -492,7 +457,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v5',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady() }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v6',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady() }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());

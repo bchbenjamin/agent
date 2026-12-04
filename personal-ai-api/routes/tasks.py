@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import secrets
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,6 +23,25 @@ from control_plane.execution_placement import is_control_plane_node, is_control_
 from ..auth.middleware import get_current_client, require_scope
 
 router = APIRouter()
+APPROVAL_TTL = timedelta(minutes=15)
+_SECRET_KEY = re.compile(r"(?:password|passphrase|secret|token|api[_-]?key|private[_-]?key|credential)", re.I)
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)(?:password|passphrase|secret|token|api[_-]?key|private[_-]?key|credential)\s*[:=]\s*[^\s,;]+"
+    r"|--(?:password|passphrase|secret|token|api-key|private-key)\s+[^\s,;]+"
+    r"|bearer\s+[A-Za-z0-9._~+/=-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+)
+
+
+def _contains_secret_key(value: Any) -> bool:
+    """Reject credentials anywhere in a payload shown to the owner for approval."""
+    if isinstance(value, dict):
+        return any(
+            _SECRET_KEY.search(str(key)) or _contains_secret_key(nested)
+            for key, nested in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_contains_secret_key(item) for item in value)
+    return False
 
 
 class TaskCreate(BaseModel):
@@ -28,6 +49,8 @@ class TaskCreate(BaseModel):
     operation: str = Field(min_length=1, max_length=80)
     payload: dict[str, Any] = Field(default_factory=dict)
     required_scope: str | None = None
+    reason: str | None = Field(default=None, max_length=300)
+    expected_consequences: str | None = Field(default=None, max_length=300)
 
     @model_validator(mode="after")
     def limit_payload(self):
@@ -60,6 +83,13 @@ def _approval_metadata(task: dict) -> dict:
         return task
     task = dict(task)
     task["approval_level"] = approval_level(task)
+    try:
+        created = datetime.fromisoformat(task["created_at"])
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        task["approval_expires_at"] = (created + APPROVAL_TTL).astimezone(timezone.utc).isoformat()
+    except (KeyError, TypeError, ValueError):
+        task["approval_expires_at"] = None
     origin = os.environ.get("PAI_OWNER_APPROVAL_URL", "").rstrip("/")
     task["owner_action_required"] = True
     if origin:
@@ -126,6 +156,29 @@ def submit_task(
                 raise HTTPException(400, "Unsupported Windows operation")
             needs_approval = True
             trusted_execution = False
+    reason = (body.reason or "").strip()
+    consequences = (body.expected_consequences or "").strip()
+    if needs_approval:
+        if len(json.dumps(body.payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 1500:
+            raise HTTPException(413, "Approval payload is too large for safe single-message review; split the request")
+        if len(client["client_id"]) > 160 or len(client["user"]) > 160:
+            raise HTTPException(413, "Requester identity is too long for safe approval-message review")
+        if _contains_secret_key(body.payload):
+            raise HTTPException(400, "Approval payload must reference managed secrets, not contain credentials")
+        payload_text = json.dumps(body.payload, ensure_ascii=False)
+        if _SECRET_ASSIGNMENT.search(payload_text) or _SECRET_ASSIGNMENT.search(reason) or _SECRET_ASSIGNMENT.search(consequences):
+            raise HTTPException(400, "Approval payload must reference managed secrets, not contain credentials")
+        if not reason:
+            reason = f"Client {client['client_id']} requested {body.operation} on {body.target_node}; no more specific reason was supplied."
+        if not consequences:
+            if body.operation in {"exec", "shell"}:
+                consequences = "Executes the exact reviewed command on the selected worker; it may change files or system state."
+            elif body.operation == "service_restart":
+                consequences = "Restarts the named service and may briefly interrupt applications that depend on it."
+            elif body.operation == OPERATION:
+                consequences = "Applies the exact reviewed release to the Oracle control plane; service interruption is possible and health checks determine rollback."
+            else:
+                consequences = f"Runs the requested {body.operation} operation on {body.target_node}; effects depend on the reviewed payload."
     get_store().create_task(
         {
             "task_id": task_id,
@@ -139,6 +192,8 @@ def submit_task(
             # This is derived from the API's root-managed policy and authenticated
             # OAuth identity, never copied from a caller-supplied field.
             "trusted_execution": trusted_execution,
+            "approval_reason": reason,
+            "approval_consequences": consequences,
         }
     )
     AuditLogger().log(
@@ -167,6 +222,12 @@ def list_pending_approval(
 ):
     if client["client_type"] == "external-brain":
         raise HTTPException(403, "External-brain clients cannot approve tasks")
+    cutoff = (datetime.now(timezone.utc) - APPROVAL_TTL).isoformat()
+    for expired in get_store().expire_pending_approvals(cutoff):
+        AuditLogger().log(
+            expired["client_id"], expired["user_identity"], expired["target_node"],
+            "tasks:approval_expired", expired["task_id"], "expired", "expired", None,
+        )
     return {"tasks": [_approval_metadata(task) for task in get_store().list_pending_approval(limit)]}
 
 
@@ -197,7 +258,18 @@ def approve_task(
         raise HTTPException(404, "Task not found")
     if not task["requires_approval"] or task["status"] != "approval_required":
         raise HTTPException(409, "Task is not awaiting approval")
-    if not get_store().approve_task(task_id):
+    cutoff = (datetime.now(timezone.utc) - APPROVAL_TTL).isoformat()
+    if not get_store().approve_task(task_id, expires_after=cutoff):
+        current = get_store().get_task(task_id)
+        if current and current["status"] == "approval_required" and current["created_at"] <= cutoff:
+            expired = get_store().expire_pending_approvals(cutoff)
+            if any(item["task_id"] == task_id for item in expired):
+                AuditLogger().log(
+                    task["client_id"], task["user_identity"], task["target_node"],
+                    "tasks:approval_expired", task_id, "expired", "expired",
+                    request.client.host if request.client else None,
+                )
+                raise HTTPException(410, "Approval expired")
         raise HTTPException(409, "Approval could not be recorded")
     AuditLogger().log(
         client["client_id"],
@@ -210,6 +282,26 @@ def approve_task(
         request.client.host if request.client else None,
     )
     return _approval_metadata(get_store().get_task(task_id))
+
+
+@router.get("/tasks/{task_id}/approval-status")
+def get_approval_status(
+    task_id: str, client: dict = Depends(require_scope("tasks:approve"))
+):
+    """Narrow status polling for the private Telegram approval relay only."""
+    if client["client_type"] == "external-brain" or not client["client_id"].startswith("owner-approval-bridge-"):
+        raise HTTPException(403, "Approval relay identity required")
+    task = get_store().get_task(task_id)
+    if not task:
+        raise HTTPException(404, "Task not found")
+    result = task.get("result") if isinstance(task.get("result"), dict) else {}
+    return {
+        "task_id": task["task_id"], "status": task["status"],
+        "approved": task["approved"], "operation": task["operation"],
+        "target_node": task["target_node"], "updated_at": task["updated_at"],
+        "exit_code": result.get("returncode") if isinstance(result, dict) else None,
+        "verification": result.get("verification") if isinstance(result, dict) else None,
+    }
 
 
 @router.post("/tasks/{task_id}/cancel")
