@@ -99,7 +99,8 @@ test('concurrent approvals remain bound to their own task and Telegram message',
    resolve:async(id,intent)=>{statuses.set(id,intent==='approve'?'queued':'cancelled');return {task_id:id,approved:intent==='approve',status:statuses.get(id)};},
    status:async(id)=>({task_id:id,status:statuses.get(id),operation:'shell',exit_code:0})};
   const fetcher=async(url,opts)=>{const method=url.split('/').at(-1),body=JSON.parse(opts.body);methods.push({method,body});
-   const result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:method==='sendMessage'?(messageIds.set(body.text.includes('second')?second.task_id:first.task_id,++nextMessage),{message_id:nextMessage,chat:{id:123}}):true;
+   let result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:true;
+   if(method==='sendMessage'){const id=++nextMessage;messageIds.set(body.text.includes('printf second')?second.task_id:first.task_id,id);result={message_id:id,chat:{id:123}};}
    return {status:200,json:async()=>({ok:true,result})};};
   const relay=new SameBotRelay({bridge,stateFile:join(dir,'state.json'),fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
   assert.equal(methods.filter(item=>item.method==='sendMessage').length,2);
