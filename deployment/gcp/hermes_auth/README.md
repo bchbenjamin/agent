@@ -1,4 +1,4 @@
-# Hermes centralized OAuth service
+# Coneale centralized OAuth service
 
 This is the GCP-hosted OAuth 2.1 authorization server for the existing Pi MCP resource. It uses `oidc-provider` (authorization code, mandatory PKCE S256, OAuth resource indicators, CIMD, opaque revocable access tokens, refresh rotation, revocation and discovery) and reuses the existing Morphic owner identity. It does not replace Personal AI bearer tokens or the AI Gateway. Google login is not yet wired into this service; the existing Morphic Google login remains unchanged until the central Google callback is implemented and tested.
 

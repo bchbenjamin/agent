@@ -43,7 +43,7 @@ then
 fi
 cat > "$HOME/.config/systemd/user/personal-ai-worker.service" <<EOF
 [Unit]
-Description=Hermes Personal AI Linux execution worker
+Description=Coneale Personal AI Linux execution worker
 [Service]
 Type=simple
 WorkingDirectory=%h/.local/share/personal-ai-worker

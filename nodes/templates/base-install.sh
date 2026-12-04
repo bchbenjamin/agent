@@ -2,7 +2,7 @@
 # Base installation script for any managed node
 set -euo pipefail
 
-printf '=== Personal AI Infrastructure: Base Node Bootstrap ===\n'
+printf '=== Coneale Personal AI: Base Node Bootstrap ===\n'
 
 # 1. Verify Linux
 [ "$(uname -s)" = "Linux" ] || { echo "ERROR: Linux required." >&2; exit 1; }

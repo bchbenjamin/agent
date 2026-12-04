@@ -9,7 +9,7 @@
 - No route, credentials or permission to access Personal AI nodes, local files, databases, messages or memory.
 - Separate repository and deployment lifecycle.
 
-## Layer 2: Personal AI Infrastructure
+## Layer 2: Coneale Personal AI Infrastructure
 
 - hermes.bchbenjamin.in — Morphic UI.
 - api.hermes.bchbenjamin.in — Personal AI API and control plane.

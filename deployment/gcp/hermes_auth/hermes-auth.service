@@ -1,5 +1,5 @@
 [Unit]
-Description=Hermes centralized OAuth authorization service
+Description=Coneale centralized OAuth authorization service
 After=network-online.target tailscaled.service
 Wants=network-online.target
 Requires=tailscaled.service
