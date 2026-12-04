@@ -14,7 +14,7 @@ SCRIPT = Path(__file__).resolve().parents[2] / "deployment/oracle/update-owner-c
     [
         ("", "", 1, False, ""),
         ("fixture-new", "", 1, False, ""),
-        ("fixture-new", "", 0, True, "fixture-new"),
+        ("fixture-new", "", 0, True, "fixture-new\n"),
         ("", "fixture-existing", 1, False, "fixture-existing"),
         ("", "fixture-existing", 0, True, "fixture-existing"),
     ],
