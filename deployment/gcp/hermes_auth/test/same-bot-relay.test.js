@@ -104,7 +104,7 @@ test('concurrent approvals remain bound to their own task and Telegram message',
    return {status:200,json:async()=>({ok:true,result})};};
   const relay=new SameBotRelay({bridge,stateFile:join(dir,'state.json'),fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
   assert.equal(methods.filter(item=>item.method==='sendMessage').length,2);
-  const decisions=tasks.map((task,index)=>callback(task,approvalButton(key,task,index===0?'a':'d'),{message:{message_id:messageIds.get(task.task_id)}}));
+  const decisions=tasks.map((task,index)=>{const query=callback(task,approvalButton(key,task,index===0?'a':'d'));query.message.message_id=messageIds.get(task.task_id);return query;});
   await Promise.all(decisions.map(query=>relay.decision(query)));
   assert.equal(statuses.get(first.task_id),'queued');assert.equal(statuses.get(second.task_id),'cancelled');
   assert.equal(methods.filter(item=>item.method==='editMessageText').length,2);
