@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes, scryptSync, createHash } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, scryptSync, createHash, createHmac } from 'node:crypto';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -20,7 +20,9 @@ let testIntrospectionSecret;
 let approvalApi;
 const approvalTask={task_id:'task_'+'1'.repeat(24),target_node:'pi5',operation:'exec',client_id:'oauth-fixture',created_at:'2026-12-03',status:'approval_required',requires_approval:true,approved:false,approval_level:'routine',payload:{argv:['echo','<script>fixture</script>']}};
 const criticalTask={...approvalTask,task_id:'task_'+'2'.repeat(24),approval_level:'critical',payload:{argv:['rm','fixture']}};
-let fixtureTasks=[approvalTask,criticalTask];
+const criticalSecond={...criticalTask,task_id:'task_'+'3'.repeat(24)};
+const criticalThird={...criticalTask,task_id:'task_'+'4'.repeat(24)};
+let fixtureTasks=[approvalTask,criticalTask,criticalSecond,criticalThird];
 let decisions=[];
 
 async function freePort() {
@@ -449,6 +451,23 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
   assert.equal(decisions.length,1);
   assert.equal((await call(path+'/resolve',{...criticalDecision,intent:'deny'})).status,200);
   assert.equal(decisions.length,2);
-  assert.equal((await call(path+'/logout',{csrf:criticalDecision.csrf})).status,303);
+  const decisionFor=async task=>{
+    const page=await call(path+'?task='+task.task_id+'&intent=approve'),html=await page.text();
+    return {task:task.task_id,intent:'approve',csrf:csrfOf(html),digest:html.match(/name="digest" value="([a-f0-9]+)"/)[1]};
+  };
+  const buffer=Buffer.alloc(8);
+  buffer.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
+  const hash=createHmac('sha1',Buffer.from('12345678901234567890')).update(buffer).digest();
+  const code=String((hash.readUInt32BE(hash.at(-1)&15)&0x7fffffff)%1000000).padStart(6,'0');
+  const second=await decisionFor(criticalSecond);
+  const confirmed=await call(path+'/resolve',{...second,stepup:code});
+  assert.equal(confirmed.status,200,await confirmed.clone().text());
+  assert.equal(decisions.length,3);
+  const third=await decisionFor(criticalThird);
+  assert.equal((await call(path+'/resolve',{...third,stepup:code})).status,403);
+  assert.equal(decisions.length,3);
+  assert.equal((await call(path+'/resolve',{...third,intent:'deny'})).status,200);
+  assert.equal(decisions.length,4);
+  assert.equal((await call(path+'/logout',{csrf:third.csrf})).status,303);
   assert.match(await (await call(path)).text(),/Verify your identity/);
 });
