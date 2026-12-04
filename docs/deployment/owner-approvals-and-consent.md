@@ -157,3 +157,36 @@ approved or rerun. The owner must decide them individually.
 The Oracle installer includes the updated authorization module and verifies
 owner-controls-v3. Owner-local installation and a real browser approval are
 still necessary acceptance gates.
+
+
+## Tiered owner approval (v4)
+
+Routine approvals use a separate, signed, secure, eight-hour browser session.
+An existing authenticated session is sufficient for an explicit POST decision.
+Critical approvals require a fresh, replay-protected TOTP for the specific
+reviewed task. Rejecting a task does not require additional authentication.
+The grant/session manager retains its original ten-minute administrator session.
+
+Risk classification is server-derived: the bounded inspection grammar,
+fixed read-only Git commands and service status requests are routine.
+Unknown commands, arbitrary interpreters, builds executing unreviewed project
+code, persistent-data deletion, credential/security changes, and owner
+maintenance are critical. Existing OAuth permissions and the independent
+approval queue are unchanged. No pending task is approved automatically.
+
+Direct Telegram buttons use a dedicated approval-only bot (not the native
+model-facing Hermes bot). Create it in BotFather, start its private chat
+from the verified owner account and provide its token only at the local
+installer's hidden prompt. The installer verifies different bot identities,
+no existing webhook, and the private owner chat. Leave the prompt empty to
+retain link-based review. Never put this token in a model-facing gateway,
+chat, Git, or a shared environment. Routine notices display the exact
+bounded task payload. Oversized or apparently sensitive payloads use the
+secure web portal. Critical notices remain links. Callbacks are verified
+against the exact owner ID, private chat, dedicated bot ID, current task
+digest, server classification and pending state. The callback service
+shares the isolated approval bridge, not its credentials with any client.
+No second poller is started on the existing Hermes bot token.
+
+A dedicated bot setup and a real owner callback are required before
+claiming production Telegram direct approval is operational.
