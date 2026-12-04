@@ -71,11 +71,18 @@ and the full consolidation remain outstanding.
 
 ### Current production gates
 
-- The owner maintenance request to install the reviewed MCP capability
-  release (`task_90aa2117e1bd694681e02bcb`) was previously recorded as
-  awaiting owner approval. A subsequent read through the connected task tool
-  returned an internal error, so its current state must be checked in the
-  authenticated owner portal. Do not approve it on the owner's behalf.
+- A fresh authenticated MCP check at 2026-12-04 17:30 UTC reports `pi5` online
+  and execution-ready. The existing owner MCP client has twelve scopes and
+  lacks `tasks:approve` and `nodes:admin`. Its current tool wrapper still has
+  thirteen tools; desktop screenshot/input tools from newer source are not
+  deployed or exposed to this client.
+- Owner maintenance request `task_90aa2117e1bd694681e02bcb` is approved but
+  remains `owner_action_required`, with no execution result. It targets the
+  previously reviewed release `75272f4cfcfa5db08f5ae6c7d668bd1a47f11c26`.
+  Approval authorizes the owner-local deployment procedure; it does not mean
+  that deployment occurred. The local administrator installer requires an
+  interactive owner session, exact SHA confirmation, and verified private
+  Telegram chat ID. No service was changed from this task runner.
 - Cloudflare browser inspection is not performed until the connected MCP
   exposes the authorized desktop/browser tool or another approved interactive
   browser integration is available. Do not use shell automation against the
@@ -83,6 +90,22 @@ and the full consolidation remain outstanding.
 - No Pi or Oracle service was restarted or disabled, no Beeper session was
   changed, and no production database was merged. The backups above provide a
   recovery point before controlled reconciliation.
+
+## Latest repository verification — 2026-12-04
+
+- Infrastructure PR #19 was merged into `main` as
+  `9e430bdae806b70407b551e9502650165f48e5f5`. It records the live Oracle
+  topology and deployment gates.
+- Its first CI run resolved FastAPI 0.165.1 and Starlette 1.10.0, whose new
+  telemetry logger integration raised a `TypeError` on FastAPI requests and
+  caused dependent MCP auth checks to return 401. `requirements.txt` now caps
+  FastAPI below 0.120 pending upstream compatibility. The complete CI suite,
+  OAuth handoff tests, secret scan, and Windows worker tests passed before
+  merge. No production service was upgraded as part of this dependency fix.
+- The unauthenticated public MCP check still returns HTTP 401 with the expected
+  OAuth resource metadata challenge. The Coneale web host returns HTTP 404;
+  the tasks host does not complete TLS. The Vercel account/domain quota block
+  remains unresolved and no DNS records were changed.
 
 ## Current Pi
 
