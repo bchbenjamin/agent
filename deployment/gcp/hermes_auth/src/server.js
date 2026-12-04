@@ -1,6 +1,6 @@
 import Koa from 'koa';
 import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
-import { TelegramApprovalBot } from './telegram-approval-bot.js';
+import { TelegramApprovalBot, routineNoticeEligible } from './telegram-approval-bot.js';
 import Router from '@koa/router';
 import bodyParser from 'koa-bodyparser';
 import mount from 'koa-mount';
@@ -441,7 +441,8 @@ if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_ROUTINE_APP
       stateFile:'/var/lib/hermes-auth/routine-approval-bot.json',
     });
     await bot.init();
-    const poll=()=>bot.tick().catch(()=>console.warn(JSON.stringify({event:'routine_approval_bot_retry'})));
+    approvalBridge.shouldNotify=t=>!routineNoticeEligible(t);
+    const poll=()=>bot.tick().then(()=>{approvalBridge.shouldNotify=t=>!routineNoticeEligible(t);}).catch(()=>{approvalBridge.shouldNotify=()=>true;console.warn(JSON.stringify({event:'routine_approval_bot_retry'}));});
     const timer=setInterval(poll,5000);timer.unref();void poll();
     console.log(JSON.stringify({event:'routine_approval_bot_ready'}));
   })().catch(()=>console.warn(JSON.stringify({event:'routine_approval_bot_unavailable'})));
