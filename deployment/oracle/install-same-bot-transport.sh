@@ -16,13 +16,21 @@ userctl() { runuser -u opc -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BU
 userctl is-active --quiet "$service"
 # Do not alter an unsupported native configuration or force it into polling mode.
 [[ $(runuser -u opc -- git -C "$native" rev-parse HEAD) == caafe5389ae585ef77387a962aee05b1bcf17029 ]]
-python3 - "$backup" <<'PY'
-import json,sys,urllib.request
-with urllib.request.urlopen("http://100.124.153.66:18083/health",timeout=5) as response:
-    data=json.load(response)
-if data.get("revision")!="owner-controls-v5" or data.get("same_bot_relay") is not True:
-    raise SystemExit("Owner relay is not listening; leave native gateway untouched.")
+relay_ready=0
+for _ in $(seq 1 25); do
+ if python3 - <<'PY'
+import json,urllib.request
+try:
+    with urllib.request.urlopen("http://100.124.153.66:18083/health",timeout=3) as response:
+        data=json.load(response)
+    assert data.get("revision")=="owner-controls-v5" and data.get("same_bot_relay") is True
+except Exception:
+    raise SystemExit(1)
 PY
+ then relay_ready=1; break; fi
+ sleep 2
+done
+[[ "$relay_ready" == 1 ]] || { echo 'Owner relay not listening; leaving native gateway untouched.' >&2; exit 1; }
 python3 "$stage/deployment/oracle/patch-same-bot-adapter.py" "$adapter" "$backup/adapter.patched.py"
 python3 - "$stage/deployment/oracle/same-bot-polling.py" <<'PY'
 import pathlib,sys
