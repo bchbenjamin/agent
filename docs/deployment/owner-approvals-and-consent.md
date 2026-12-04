@@ -190,3 +190,7 @@ No second poller is started on the existing Hermes bot token.
 
 A dedicated bot setup and a real owner callback are required before
 claiming production Telegram direct approval is operational.
+
+### Optional bot verification recovery
+
+If dedicated-bot validation fails, the installer reports the failed check (credential, bot identity, webhook, or owner private chat) without printing any credential. It does not install an invalid new credential and disables direct callbacks while completing the web approval upgrade. An existing credential file is preserved for owner review. The original Telegram review links remain available. Only a successfully verified dedicated bot is enabled. Re-run the owner-local installer with the correct dedicated credential after starting its private chat; no production service needs to be reinstalled merely to diagnose a bot token.
