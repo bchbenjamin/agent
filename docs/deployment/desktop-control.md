@@ -16,13 +16,19 @@ extracted only the binary. Doctor confirmed screencopy, virtual pointer,
 virtual keyboard, layer shell, data control and AT-SPI; no portal remote
 desktop. No new daemon, privilege, package install, clipboard/recording
 tool exposure, or external port. The controller uses the existing owner
-execution identity and fixed upstream paths/arguments.
+execution identity and fixed upstream paths/arguments. On Labwc, starting the
+computer-use-linux enumeration path before sending virtual seat input could
+restore Chrome as the active surface. For native input, the controller now
+activates the exact requested window, requires the backend's fresh
+`exact_window_focused` confirmation, closes that MCP process, and only then
+sends the requested action over wlroots virtual input. It never retries an
+action after dispatch.
 
 Controller ~/.local/bin/hermes-desktop, source integrations/desktop/controller.py.
 Live acceptance: window listing, bounded screenshot, exact window focus,
-click entry, type "Hermes GUI test", verify field contents, click button,
-verify callback, terminate only temporary Tk fixture. Scroll/drag/key and
-real LinkedIn extension test not yet accepted. Shared desktop seat: never
+Wayland keyboard input into a temporary terminal fixture and verified
+temporary file creation. Full click/drag/accessibility and real LinkedIn
+extension workflows remain unaccepted. Shared desktop seat: never
 interfere with owner or concurrent agents. Require unique exact focused
 window title for native input; inspect fresh screenshot before acting.
 Currently input refuses scaled, rotated and multi-output layouts. Screenshots

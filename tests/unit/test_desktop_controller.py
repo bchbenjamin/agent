@@ -36,6 +36,30 @@ def test_native_key_normalizes_legacy_chord_names(monkeypatch):
     assert asyncio.run(c.native_input("key",{"key":"CTRL+L"},{}))["dispatched"]
     assert calls[-1]==("key",{"keys":["ctrl","l"]})
 
+def test_native_focus_confirmation_requires_exact_target():
+    assert c._focus_was_confirmed({"ok":True,"focus":{"exact_window_focused":True}})
+    assert not c._focus_was_confirmed({"ok":True,"focus":{"exact_window_focused":False}})
+    assert not c._focus_was_confirmed({"ok":True})
+
+def test_native_input_focuses_target_before_dispatch(monkeypatch,tmp_path):
+    import asyncio
+    (tmp_path/".local/bin").mkdir(parents=True)
+    (tmp_path/".local/bin/wayland-mcp").touch()
+    monkeypatch.setattr(c.Path,"home",lambda:tmp_path)
+    monkeypatch.setattr(c,"environment",lambda:{"WAYLAND_DISPLAY":"wayland-0"})
+    calls=[]
+    async def focus(env,title):
+        calls.append(("focus",title))
+        return {"ok":True,"focus":{"exact_window_focused":True}}
+    async def native(action,args,env):
+        calls.append(("input",action,args))
+        return {"dispatched":True}
+    monkeypatch.setattr(c,"focus_native_target",focus)
+    monkeypatch.setattr(c,"native_input",native)
+    out=asyncio.run(c.invoke("type",{"text":"harmless probe","window_title":"Probe"}))
+    assert out["ok"] is True
+    assert calls==[("focus","Probe"),("input","type",{"text":"harmless probe"})]
+
 def test_desktop_result_image_content(monkeypatch):
     jpeg=base64.b64encode(b"\xff\xd8test").decode()
     monkeypatch.setattr(m,"get_task",lambda task_id:{"status":"completed","payload":{"argv":["python3","-c","hermes-desktop","screenshot","{}"]},"result":{"stdout":json.dumps({"ok":True,"image":{"mime":"image/jpeg","base64":jpeg,"image_width":480,"image_height":300,"capture_width":1440,"capture_height":900}})}})

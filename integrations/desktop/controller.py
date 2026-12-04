@@ -139,6 +139,51 @@ async def native_input(action, args, env):
     if "x" in args and "y" in args:a.update(point(args["x"],args["y"]))
     return await native_call(env,"scroll",a)
 
+def _focus_was_confirmed(value):
+    """Accept only the computer-use-linux exact-window focus confirmation."""
+    return (
+        isinstance(value, dict)
+        and value.get("ok") is True
+        and isinstance(value.get("focus"), dict)
+        and value["focus"].get("exact_window_focused") is True
+    )
+
+async def focus_native_target(env, title):
+    """Focus and verify the requested window before sending native seat input.
+
+    Starting computer-use-linux and asking it to enumerate windows can change
+    the active surface on Labwc. Therefore, do not enumerate before input.
+    Ask its supported activation method to focus this exact title, verify the
+    compositor's fresh focus report, close that MCP process, then use the
+    wlroots virtual input protocol in a separate session.
+    """
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    async with stdio_client(StdioServerParameters(
+        command="/usr/local/bin/computer-use-linux", args=["mcp"], env=env
+    )) as (reader, writer):
+        async with ClientSession(reader, writer) as session:
+            await session.initialize()
+            tools = {tool.name: tool.inputSchema for tool in (await session.list_tools()).tools}
+            schema = tools.get("activate_window", {})
+            properties = schema.get("properties", {})
+            if "title" not in properties:
+                raise RuntimeError("Installed desktop backend cannot target a window by title")
+            args = {"title": title}
+            if "screenshot_after" in properties:
+                args["screenshot_after"] = False
+            result = await session.call_tool("activate_window", args)
+            if result.isError:
+                raise RuntimeError("Desktop backend could not focus the requested window")
+            content = "\n".join(item.text for item in result.content if item.type == "text")
+            try:
+                focused = json.loads(content)
+            except Exception as exc:
+                raise RuntimeError("Desktop backend returned an invalid focus result") from exc
+            if not _focus_was_confirmed(focused):
+                raise RuntimeError("Desktop backend did not confirm exact-window focus")
+            return focused
+
 async def invoke(action,args):
     name,args=validated(action,args)
     env=environment()
@@ -149,26 +194,25 @@ async def invoke(action,args):
         return {"ok":True,"action":action,"image":screenshot(env,region)}
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
+    if action in ("click", "type", "key", "scroll", "drag") and (Path.home()/".local/bin/wayland-mcp").is_file():
+        # Enumeration by computer-use-linux can restore its previously active
+        # surface. Focus the exact requested target first, then send the native
+        # Wayland input in a fresh process. Do not replay input after any error.
+        title=args.get("window_title") or args.get("title")
+        if not title:
+            raise ValueError("Native input requires exact window_title from windows")
+        await focus_native_target(env, title)
+        native_args={k:v for k,v in args.items() if k not in ("window_title","title","screenshot_after")}
+        if set(native_args)&{"app_id","pid","name","role","element_identifier"}:
+            raise ValueError("Use exact window_title and pixel coordinates for native input")
+        result=await native_input(action,native_args,env)
+        if result.get("dispatched") is not True:
+            raise RuntimeError("Native Wayland backend did not confirm input dispatch")
+        return {"ok":result.get("ok",True) is not False,"action":action,"backend":"wayland-mcp","result":result}
     async with stdio_client(StdioServerParameters(command="/usr/local/bin/computer-use-linux",args=["mcp"],env=env)) as (r,w):
         async with ClientSession(r,w) as s:
             await s.initialize()
             schemas={t.name:t.inputSchema for t in (await s.list_tools()).tools}
-            if action in ("click","type","key","scroll","drag") and (Path.home()/".local/bin/wayland-mcp").is_file():
-                # Shared seat: require a unique, explicitly named window and verify focus
-                # before each native input. Do not retry if input may already have happened.
-                title=args.get("window_title") or args.get("title")
-                if not title:raise ValueError("Native input requires exact window_title from windows")
-                windows=await s.call_tool("list_windows",{})
-                if windows.isError:raise RuntimeError("Cannot verify focused window")
-                current=json.loads(next(x.text for x in windows.content if x.type=="text"))
-                matches=[w for w in current.get("windows",[]) if w.get("title")==title]
-                if len(matches)!=1 or not matches[0].get("focused"):
-                    raise RuntimeError("Target must be unique and already focused; use focus and fresh screenshot")
-                native_args={k:v for k,v in args.items() if k not in ("window_title","title","screenshot_after")}
-                if set(native_args)&{"app_id","pid","name","role","element_identifier"}:
-                    raise ValueError("Use exact window_title and pixel coordinates for native input")
-                result=await native_input(action,native_args,env)
-                return {"ok":result.get("ok",True) is not False,"action":action,"backend":"wayland-mcp","result":result}
             if name not in schemas or set(args)-set(schemas[name].get("properties",{})):
                 raise RuntimeError("Installed desktop backend does not support these arguments")
             result=await s.call_tool(name,args)
