@@ -9,10 +9,11 @@ import { routineNoticeEligible, verifiedCallback } from './telegram-approval-bot
 
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const sign=(key,task,intent)=>createHmac('sha256',key).update('same-bot-v1:'+intent+':'+taskDigest(task)).digest('base64url').slice(0,24);
+const display=value=>JSON.stringify(value).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
 export function approvalText(task) {
-  return 'Hermes routine approval\nTask: '+task.task_id+'\nRequester: '+String(task.client_id)
-    +'\nDevice: '+String(task.target_node)+'\nOperation: '+String(task.operation)
-    +'\nExact payload:\n'+JSON.stringify(task.payload)+'\nApprove only this exact request.';
+  return 'Hermes routine approval\nTask: '+task.task_id+'\nRequester: '+display(task.client_id)
+    +'\nDevice: '+display(task.target_node)+'\nOperation: '+display(task.operation)
+    +'\nExact payload:\n'+display(task.payload)+'\nApprove only this exact request.';
 }
 export function approvalButton(key,task,intent) {
   if(!routineNoticeEligible(task)||!['a','d'].includes(intent))throw new Error('Not a routine approval');
@@ -22,7 +23,7 @@ export class SameBotRelay {
   constructor({bridge,stateFile,fetcher=fetch}) {
     if(!bridge?.token||!bridge?.botToken||!bridge?.chatId||!stateFile)throw new Error('Missing relay configuration');
     Object.assign(this,{bridge,stateFile,fetcher});
-    this.owner=String(bridge.chatId);this.botId=null;this.sent=new Map();this.busy=false;this.polling=false;this.nextAttempt=0;
+    this.owner=String(bridge.chatId);this.botId=null;this.sent=new Map();this.busy=false;this.polling=false;this.nextAttempt=0;this.lastPoll=0;
   }
   async telegram(method,body,timeout=15000) {
     const response=await this.fetcher('https://api.telegram.org/bot'+this.bridge.botToken+'/'+method,{
@@ -44,18 +45,20 @@ export class SameBotRelay {
     if(identity?.is_bot!==true||!Number.isSafeInteger(identity.id)||info?.url!==''||chat?.type!=='private'||String(chat.id)!==this.owner)throw new Error('Existing polling bot not verified');
     try {
       const raw=JSON.parse(await readFile(this.stateFile,'utf8'));
-      if(!Array.isArray(raw))throw new Error('Invalid state');
-      for(const [id,record] of raw.slice(0,200))if(validTask(id)&&Number.isSafeInteger(record?.messageId)&&typeof record?.digest==='string')this.sent.set(id,record);
+      if(!raw||!Array.isArray(raw.records))throw new Error('Invalid state');
+      if(raw.keyTag===this.keyTag())for(const [id,record] of raw.records.slice(0,200))if(validTask(id)&&Number.isSafeInteger(record?.messageId)&&typeof record?.digest==='string')this.sent.set(id,record);
     } catch(e){if(e.code!=='ENOENT')throw e;}
     this.botId=identity.id;
   }
+  keyTag(){return createHmac('sha256',this.bridge.token).update('same-bot-state-v1').digest('hex');}
+  isReady(){return this.botId!==null&&Date.now()-this.lastPoll<90000;}
   async persist(){
     const tmp=this.stateFile+'.tmp';
-    await writeFile(tmp,JSON.stringify([...this.sent]),{mode:0o600});
+    await writeFile(tmp,JSON.stringify({keyTag:this.keyTag(),records:[...this.sent]}),{mode:0o600});
     await rename(tmp,this.stateFile);
   }
   async notify(){
-    if(this.busy||!this.botId||Date.now()<this.nextAttempt)return;
+    if(this.busy||!this.isReady()||Date.now()<this.nextAttempt)return;
     this.busy=true;
     try{
       const tasks=await this.bridge.pending(),active=new Set(tasks.map(t=>t.task_id));
@@ -72,6 +75,13 @@ export class SameBotRelay {
       await this.persist();
     }finally{this.busy=false;}
   }
+  validMarkup(message,task){
+    const rows=message.reply_markup?.inline_keyboard;
+    if(!Array.isArray(rows)||rows.length!==2||rows[0]?.length!==2||rows[1]?.length!==1)return false;
+    return rows[0][0]?.text==='Approve'&&rows[0][0]?.callback_data===approvalButton(this.bridge.token,task,'a')
+      &&rows[0][1]?.text==='Reject'&&rows[0][1]?.callback_data===approvalButton(this.bridge.token,task,'d')
+      &&rows[1][0]?.text==='Review on web'&&rows[1][0]?.url===this.bridge.origin+approvalPath(task.task_id,'approve');
+  }
   async decision(query){
     const parsed=verifiedCallback(query,this.owner,this.botId);
     if(!parsed)return;
@@ -81,6 +91,7 @@ export class SameBotRelay {
       const record=this.sent.get(parsed.task);
       if(!routineNoticeEligible(task)||!record||record.messageId!==query.message.message_id
          ||record.digest!==taskDigest(task)||query.message.text!==approvalText(task)
+         ||!this.validMarkup(query.message,task)
          ||!equal(parsed.mac,sign(this.bridge.token,task,parsed.intent)))throw new Error('Changed or unverified task/message');
       const intent=parsed.intent==='a'?'approve':'deny';
       const result=await this.bridge.resolve(task.task_id,intent,taskDigest(task),{routineOnly:true});
@@ -115,6 +126,7 @@ export class SameBotRelay {
     this.polling=true;
     try{
       const response=await this.telegram('getUpdates',params,Math.max(15000,(params.timeout||0)*1000+12000));
+      if(response.status===200&&response.envelope?.ok===true)this.lastPoll=Date.now();
       return {...response,envelope:await this.filterUpdates(response.envelope)};
     }finally{this.polling=false;}
   }
