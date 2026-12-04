@@ -63,7 +63,7 @@ before(async () => {
     if(req.headers.authorization!=='Bearer approval-test-only'){res.statusCode=403;res.end('{}');return;}
     if(req.method==='GET'&&req.url==='/v1/tasks/pending-approval?limit=200'){res.end(JSON.stringify({tasks:fixtureTasks}));return;}
     if(req.method==='POST'&&req.url==='/v1/tasks/'+approvalTask.task_id+'/approve'&&fixtureTasks.length){
-      decisions.push(req.url);fixtureTasks=[];res.end(JSON.stringify({status:'queued'}));return;
+      decisions.push(req.url);fixtureTasks=[];res.end(JSON.stringify({task_id:approvalTask.task_id,status:'queued',approved:true}));return;
     }
     res.statusCode=409;res.end('{}');
   });
@@ -404,6 +404,8 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
   assert.equal(response.status,200);
   let html=await response.text(),csrf=csrfOf(html);
   assert.ok(csrf&&html.includes('Verify your identity')&&!html.includes('fixture</script>'));
+  assert.equal(response.headers.get('referrer-policy'),'strict-origin');
+  assert.match(html,/Signing in does not approve a task/);
   assert.equal(decisions.length,0);
   response=await call(path+'/resolve',{task:approvalTask.task_id,intent:'approve',csrf,digest:'invalid'});
   assert.equal(response.status,403);
@@ -414,14 +416,21 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
   html=await response.text();csrf=csrfOf(html);
   const digest=html.match(/name="digest" value="([a-f0-9]+)"/)?.[1];
   assert.ok(csrf&&digest&&html.includes('&lt;script&gt;fixture&lt;/script&gt;'));
+  assert.match(html,/not approved yet/);
+  const secondPage=await call(path+query);
+  assert.equal(csrfOf(await secondPage.text()),csrf,'opening another review must not invalidate the original');
   assert.equal(decisions.length,0);
   const decision={task:approvalTask.task_id,intent:'approve',csrf,digest};
+  const badOrigin=await call(path+'/resolve',decision,'null');
+  assert.equal(badOrigin.status,403);
+  assert.match(await badOrigin.text(),/Decision not confirmed/);
   assert.equal((await call(path+'/resolve',decision,'https://evil.example')).status,403);
   assert.equal((await call(path+'/resolve',{...decision,csrf:'wrong'})).status,403);
   assert.equal((await call(path+'/resolve',{...decision,digest:'wrong'})).status,409);
   assert.equal(decisions.length,0);
   response=await call(path+'/resolve',decision);
   assert.equal(response.status,200,await response.clone().text());
+  assert.match(await response.text(),/Approval recorded by the control plane/);
   assert.equal(decisions.length,1);
   response=await call(path+'/resolve',decision);
   assert.ok([403,409].includes(response.status));
