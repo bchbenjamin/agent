@@ -31,10 +31,12 @@ export class ApprovalBridge {
     if (!Array.isArray(data.tasks)) throw new Error('Invalid pending list');
     return data.tasks.filter(t=>validTask(t.task_id)&&t.status==='approval_required'&&t.requires_approval===true&&!t.approved);
   }
-  async resolve(id,intent,digest) {
+  async resolve(id,intent,digest,{routineOnly=false,criticalAuthenticated=false}={}) {
     if (!validTask(id)||!validIntent(intent)||typeof digest!=='string') throw new Error('Invalid approval request');
     const task=(await this.pending()).find(t=>t.task_id===id);
     if (!task||taskDigest(task)!==digest) throw new Error('Task changed or no longer pending');
+    if (routineOnly&&task.approval_level!=='routine') throw new Error('Critical task requires web review');
+    if (intent==='approve'&&task.approval_level!=='routine'&&!criticalAuthenticated) throw new Error('Fresh authentication required');
     return this.api('/'+id+'/'+(intent==='approve'?'approve':'cancel'),'POST');
   }
   async load() {
