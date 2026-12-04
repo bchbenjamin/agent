@@ -52,6 +52,7 @@ export class SameBotRelay {
   }
   keyTag(){return createHmac('sha256',this.bridge.token).update('same-bot-state-v1').digest('hex');}
   isReady(){return this.botId!==null&&Date.now()-this.lastPoll<90000;}
+  canNotify(task){return this.isReady()&&routineNoticeEligible(task)&&Buffer.byteLength(approvalText(task),'utf8')<=3800&&Date.now()>=this.nextAttempt;}
   async persist(){
     const tmp=this.stateFile+'.tmp';
     await writeFile(tmp,JSON.stringify({keyTag:this.keyTag(),records:[...this.sent]}),{mode:0o600});
@@ -63,7 +64,7 @@ export class SameBotRelay {
     try{
       const tasks=await this.bridge.pending(),active=new Set(tasks.map(t=>t.task_id));
       for(const id of this.sent.keys())if(!active.has(id))this.sent.delete(id);
-      for(const t of tasks.filter(t=>routineNoticeEligible(t)&&!this.sent.has(t.task_id)).slice(0,3)){
+      for(const t of tasks.filter(t=>this.canNotify(t)&&!this.sent.has(t.task_id)).slice(0,3)){
         const message=await this.call('sendMessage',{chat_id:this.owner,text:approvalText(t),link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[
           [{text:'Approve',callback_data:approvalButton(this.bridge.token,t,'a')},{text:'Reject',callback_data:approvalButton(this.bridge.token,t,'d')}],
           [{text:'Review on web',url:this.bridge.origin+approvalPath(t.task_id,'approve')}],
@@ -90,7 +91,7 @@ export class SameBotRelay {
       const task=(await this.bridge.pending()).find(t=>t.task_id===parsed.task);
       const record=this.sent.get(parsed.task);
       if(!routineNoticeEligible(task)||!record||record.messageId!==query.message.message_id
-         ||record.digest!==taskDigest(task)||query.message.text!==approvalText(task)
+         ||record.digest!==taskDigest(task)||query.message.edit_date!==undefined||query.message.text!==approvalText(task)
          ||!this.validMarkup(query.message,task)
          ||!equal(parsed.mac,sign(this.bridge.token,task,parsed.intent)))throw new Error('Changed or unverified task/message');
       const intent=parsed.intent==='a'?'approve':'deny';
