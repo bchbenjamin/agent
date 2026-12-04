@@ -207,12 +207,15 @@ export class SameBotRelay {
         ||record.digest!==taskDigest(task)||record.expiresAt!==parsed.expiry||parsed.expiry<=now
         ||approvalExpiry(task)!==parsed.expiry||query.message.edit_date!==undefined
         ||query.message.text!==approvalText(task)||!this.validMarkup(query.message,task)){
+        console.warn(JSON.stringify({event:'telegram_approval_callback_rejected',task:parsed.task,reason:'task_or_message_mismatch'}));
         if(record&&task&&parsed.expiry<=now)await this.edit(task,record,'expired').catch(()=>{});
         return;
       }
       const expected=Buffer.from(callbackMac(this.bridge.token,task,parsed.intent,parsed.expiry));
       const received=Buffer.from(parsed.mac);
-      if(expected.length!==received.length||!timingSafeEqual(expected,received))return;
+      if(expected.length!==received.length||!timingSafeEqual(expected,received)){
+        console.warn(JSON.stringify({event:'telegram_approval_callback_rejected',task:parsed.task,reason:'callback_signature'}));return;
+      }
       record.status='deciding';await this.persist();
       const intent=parsed.intent==='a'?'approve':'deny';
       const result=await this.bridge.resolve(task.task_id,intent,taskDigest(task));

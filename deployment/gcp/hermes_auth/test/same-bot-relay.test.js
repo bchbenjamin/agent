@@ -107,7 +107,7 @@ test('concurrent approvals remain bound to their own task and Telegram message',
   assert.equal(methods.filter(item=>item.method==='sendMessage').length,2);
   const decisions=tasks.map((task,index)=>{const query=callback(task,approvalButton(key,task,index===0?'a':'d'));query.id='callback-'+task.task_id;query.message.message_id=messageIds.get(task.task_id);return query;});
   await Promise.all(decisions.map(query=>relay.decision(query)));
-  assert.deepEqual(resolveCalls,[[first.task_id,'approve'],[second.task_id,'deny']]);
+  assert.deepEqual(resolveCalls,[[first.task_id,'approve'],[second.task_id,'deny']],`first callback response: ${callbackAnswers.get('callback-'+first.task_id)}`);
   assert.equal(callbackAnswers.get('callback-'+first.task_id),'Recording your decision…');
   assert.equal(statuses.get(first.task_id),'queued');assert.equal(statuses.get(second.task_id),'cancelled');
   assert.equal(methods.filter(item=>item.method==='editMessageText').length,2);
