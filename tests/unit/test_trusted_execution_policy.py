@@ -82,3 +82,29 @@ def test_owner_trusted_ssh_probe_does_not_require_approval():
     from control_plane.authorization.scopes import ScopeValidator
     for host in ("oci-beeper", "oci-hermes"):
         assert not ScopeValidator.trusted_execution_requires_approval("exec", {"argv": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, "hostname"]})
+
+
+@pytest.mark.parametrize("command", [
+    "grep -nE 'mount|source' raspberry/collector.py | tail -110",
+    "cd ~/projects/AI_IDA; systemctl --user cat aiida-collector.service; ls raspberry; ls config; ls -lah data; ls -lah ~/backups | tail -20; find ~/projects/AI_IDA ~/backups \\( -name '*.sqlite3' -o -name '*.db' -o -name '*.sqlite' \\) -printf '%s %p\\n' | head -40; grep -nE '^class |^def |^async def |source|mount' raspberry/raspberry_collector.py | tail -110; ls -lah /mnt/pi_data; git remote get-url origin",
+    "grep -nE 'rm|reboot|shutdown' collector.py",
+])
+def test_literal_inspection_does_not_confuse_search_terms_with_actions(command):
+    assert not ScopeValidator.trusted_execution_requires_approval("shell", {"command": command})
+    assert ScopeValidator.requires_explicit_approval("shell")
+
+
+@pytest.mark.parametrize("command", [
+    "grep -nE 'mount' collector.py; mount /dev/sda /mnt/data",
+    "grep -nE 'mount' collector.py > /tmp/output",
+    "grep -nE 'mount' $(hostname)",
+    "find . -name 'mount' -delete",
+    "find . -name 'mount' -exec echo {} \\;",
+    "grep -nE 'mount' collector.py | unknown-program",
+    "grep -nE 'mount' collector.py && echo done",
+    "echo mount",
+    "systemctl restart collector.service",
+    "git reset --hard",
+])
+def test_ambiguous_or_actual_high_impact_actions_still_require_approval(command):
+    assert ScopeValidator.trusted_execution_requires_approval("shell", {"command": command})
