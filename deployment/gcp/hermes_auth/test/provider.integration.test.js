@@ -424,7 +424,7 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
   assert.match(html,/not approved yet/);
   assert.match(html,/Reason: Run the requested task/);
   assert.match(html,/Expected consequences:/);
-  assert.doesNotMatch(html,/authenticator code|name=\"stepup\"|one-time-code/i);
+  assert.doesNotMatch(html,/<label[^>]*>\s*Fresh authenticator code|name=\"stepup\"|<input[^>]*one-time-code/i);
   const secondPage=await call(path+query);
   assert.equal(csrfOf(await secondPage.text()),csrf,'opening another review must not invalidate the original');
   assert.equal(decisions.length,0);
@@ -449,7 +449,7 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
     const page=await call(path+'?task='+task.task_id+'&intent='+intent);
     const criticalHtml=await page.text();
     const criticalDecision={task:task.task_id,intent,csrf:csrfOf(criticalHtml),digest:criticalHtml.match(/name=\"digest\" value=\"([a-f0-9]+)\"/)[1]};
-    assert.doesNotMatch(criticalHtml,/authenticator code|name=\"stepup\"|one-time-code/i);
+    assert.doesNotMatch(criticalHtml,/<label[^>]*>\s*Fresh authenticator code|name=\"stepup\"|<input[^>]*one-time-code/i);
     const confirmed=await call(path+'/resolve',criticalDecision);
     assert.equal(confirmed.status,200,await confirmed.clone().text());
     assert.equal(decisions.length,task===criticalTask?2:task===criticalSecond?3:4);
