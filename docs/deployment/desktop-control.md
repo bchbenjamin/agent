@@ -71,7 +71,7 @@ forwarding of every tool from every native MCP server.
 Run locally as authorized owner:
 
     cd ~/personal-ai-infrastructure
-    git pull --ff-only origin auth-centralization
+    git pull --ff-only origin main
     sudo bash deployment/install/upgrade-mcp-capabilities.sh
 
 This focused upgrade backs up installed MCP source, installs reviewed tool,

@@ -1,8 +1,88 @@
 # Deployment inventory and known limits
 
 Repository: https://github.com/bchbenjamin/coneale-infrastructure
-Updated 2026-11-30. This inventory combines live verification with explicitly
-identified deployment reports; reboot acceptance remains outstanding.
+Updated 2026-12-04. Older dated notes below are historical checkpoints. The
+live verification section is the current source of truth; reboot acceptance
+and the full consolidation remain outstanding.
+
+## Live verification — 2026-12-04
+
+- Oracle `hermes-network-vnic` is reachable directly from the Pi over Tailscale
+  at `100.124.153.66`, using strict host-key checking against the already
+  verified `10.0.1.42` host key. API, MCP and `hermes-auth.service` are active
+  with zero restarts. The `opc` account has noninteractive sudo. Oracle has
+  about 945 MiB RAM, 293 MiB available, 749 MiB swap used, and 14 GiB free on
+  `/`.
+- The Oracle user unit `hermes-gateway-oracle.service` is enabled and active.
+  Its installed description says Telegram is held for cutover; this check did
+  not verify Telegram polling or a message round trip. Do not start another
+  poller until the source consumer and state are reconciled.
+- Public unauthenticated MCP returned HTTP 401 with the expected
+  `resource_metadata` challenge. The existing ChatGPT OAuth identity reported
+  its scopes, saw `pi5` online, and submitted `free -h` to `pi5`; task
+  `task_a5690d0f966c1d9b13a6b166` completed with exit code 0 in under three
+  seconds. The ChatGPT connector's current tool wrapper exposes 13 tools; the
+  expanded MCP source capabilities are not installed on Oracle yet.
+- The Pi's existing API, MCP and two node-agent services are all active with
+  zero restarts. One `personal-ai-node.service` targets the Pi-local API at
+  `127.0.0.1:8000`; `personal-ai-node-oracle-staging.service` targets Oracle
+  and uses the same `pi5` node identity. This is a duplicate-poller risk, not
+  one canonical node setup. Do not disable either service until task queues
+  and database differences are reconciled and the intended Oracle-facing
+  worker is made canonical. The Pi native Hermes gateway was not found active;
+  the AWARESPAN Telegram bot is separate and remains active.
+- The Pi has about 453 MiB RAM available and its 2 GiB zram swap is full. The
+  Pi's API/MCP and duplicate node services remain running pending safe
+  reconciliation. AWARESPAN, Tailscale, KDE Connect and the graphical desktop
+  were left untouched.
+- Both control-plane SQLite databases pass `PRAGMA quick_check`, but are
+  divergent. Oracle counts: 1,219 audit events, 14 clients, 26 context
+  documents, 1 node, 596 tasks and 14 token records. Pi counts: 1,327 audit
+  events, 5 clients, 22 context documents, 1 node, 654 tasks and 5 token
+  records. Do not overwrite one database with the other. Online SQLite backup
+  copies were created with mode 0600 at
+  `/var/backups/coneale/control-plane-oracle-20261204T171717Z.sqlite3` and
+  `/var/backups/coneale/control-plane-pi-20261204T171717Z.sqlite3`; both
+  copies passed `quick_check`.
+- Native Hermes `state.db` on both hosts also passes `PRAGMA quick_check`.
+  Oracle currently has 41 sessions/606 messages and Pi has 37 sessions/569
+  messages. Message contents were not read, and equality/complete history
+  migration has not been proven. Keep both histories intact until an
+  application-supported reconciliation is reviewed.
+- Oracle cannot yet SSH to Beeper `10.0.1.212`: the private port responds, but
+  the controller key is rejected with `Permission denied (publickey,...)`.
+  The Beeper MCP integration reports unconfigured. Nodaroo likewise rejects
+  the controller's noninteractive SSH identity. The private key is not
+  transferred; the corresponding public keys still need owner-side
+  authorization on those hosts.
+- The configured Box integration health probe failed with a runtime error;
+  the separate Simular Box shell reports its wallet is empty. No independent
+  Box execution was claimed.
+- GitHub repositories are now `coneale-infrastructure`, `coneale-web`, and
+  `coneale-tasks`. Infrastructure PR #18 merged as `ef9094d`; PR #17's MCP
+  screenshot/branding implementation remains the installed-source baseline,
+  not a verified Oracle deployment. The web repo has an open Coneale rebrand
+  PR; Vercel's only status is a failed `Account is blocked` deployment check.
+  The existing Vercel project was renamed `coneale-web` without changing its
+  SSO protection or Hermes compatibility domain. Attaching
+  `coneale.bchbenjamin.in` was rejected with team fair-use HTTP 402; the
+  hostname resolves to Vercel but returns 404. `tasks.coneale.bchbenjamin.in`
+  does not complete TLS. No DNS record was changed.
+
+### Current production gates
+
+- The owner maintenance request to install the reviewed MCP capability
+  release (`task_90aa2117e1bd694681e02bcb`) was previously recorded as
+  awaiting owner approval. A subsequent read through the connected task tool
+  returned an internal error, so its current state must be checked in the
+  authenticated owner portal. Do not approve it on the owner's behalf.
+- Cloudflare browser inspection is not performed until the connected MCP
+  exposes the authorized desktop/browser tool or another approved interactive
+  browser integration is available. Do not use shell automation against the
+  owner's authenticated tabs.
+- No Pi or Oracle service was restarted or disabled, no Beeper session was
+  changed, and no production database was merged. The backups above provide a
+  recovery point before controlled reconciliation.
 
 ## Current Pi
 

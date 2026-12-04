@@ -1,4 +1,8 @@
-fastapi>=0.115,<1
+# FastAPI 0.165 introduced telemetry middleware that is currently incompatible
+# with the installed OpenTelemetry logger API and Starlette 1.x in our test and
+# runtime stack. Keep the last supported FastAPI major/minor line until the
+# upstream telemetry integration is compatible and our full suite passes.
+fastapi>=0.115,<0.120
 uvicorn[standard]>=0.30,<1
 httpx>=0.27,<1
 pydantic>=2.8,<3

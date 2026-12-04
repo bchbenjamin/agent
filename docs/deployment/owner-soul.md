@@ -42,12 +42,16 @@ SHA-256 matched the current 5,800-byte file. The native profile is updated;
 the live external server does not yet register read_owner_soul. No service
 restart or access-policy change occurred.
 
-For the next authorized deployment use the existing reviewed command:
+For the next authorized deployment, use the existing individual owner
+maintenance request and then follow the approved local administrator release
+procedure. Do not invoke the legacy Pi upgrade directly: the Oracle control
+plane is authoritative and production installation requires the owner approval
+gate. The source checkout remains on the Pi at `~/projects/personal-ai-infrastructure`;
+the renamed remote is `https://github.com/bchbenjamin/coneale-infrastructure.git`.
 
-    cd ~/personal-ai-infrastructure
-    git pull --ff-only origin auth-centralization
-    sudo -n bash deployment/install/upgrade-mcp-capabilities.sh
-
-The upgrade also includes earlier staged desktop_plan and file_action
-wrappers. A connected client must discover the newly installed tools;
-initialization instructions alone do not prove client compliance.
+The capability upgrade request `task_90aa2117e1bd694681e02bcb` was previously
+recorded as awaiting owner approval. Its status must be checked at the owner
+portal before any deployment; an MCP client must never approve it itself. The
+upgrade includes desktop and file-action wrappers. After the administrator
+installs the reviewed release, refresh the connected MCP schema and verify
+actual tool execution rather than assuming discovery from source code.

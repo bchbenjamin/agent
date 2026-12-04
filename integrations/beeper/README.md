@@ -75,7 +75,7 @@ operation". No root installation or MCP restart occurred. Run the reviewed
 migration from an authorized local Pi terminal:
 
     cd ~/personal-ai-infrastructure
-    git pull --ff-only origin auth-centralization
+    git pull --ff-only origin main
     sudo bash deployment/install/migrate-beeper-mcp.sh
 
 Afterward verify external read_integration(beeper,get_accounts,{}) and bounded
