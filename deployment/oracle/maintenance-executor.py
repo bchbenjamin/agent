@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import pathlib
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,40 @@ ALLOWED_DEPLOY_SCRIPT = "deployment/oracle/update-owner-controls.sh"
 POLL_SECONDS = 5
 MAX_SECONDS = 900
 SCRIPT_PATH = pathlib.Path(__file__)
+
+
+def validate_archive(tf: Any) -> None:
+    """Reject archive traversal while allowing Git's internal source symlinks."""
+    seen: set[str] = set()
+    for member in tf.getmembers():
+        name = member.name.rstrip("/") if member.isdir() else member.name
+        path = pathlib.PurePosixPath(name)
+        if (
+            not name
+            or name.startswith("/")
+            or path.is_absolute()
+            or ".." in path.parts
+            or posixpath.normpath(name) != name
+            or name in seen
+        ):
+            raise RuntimeError("Unsafe path or duplicate in release archive")
+        seen.add(name)
+        if member.issym():
+            target = member.linkname
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+            if (
+                not target
+                or target.startswith("/")
+                or pathlib.PurePosixPath(target).is_absolute()
+                or resolved == ".."
+                or resolved.startswith("../")
+                or resolved.startswith("/")
+            ):
+                raise RuntimeError("Unsafe symbolic link in release archive")
+        elif member.islnk():
+            raise RuntimeError("Hard links are not allowed in release archives")
+        elif not member.isdir() and not member.isfile():
+            raise RuntimeError("Special files are not allowed in release archives")
 
 
 def audit(task: dict[str, Any], operation: str, result: str, details: dict[str, Any]) -> None:
@@ -91,9 +126,7 @@ def stage_release(release: str) -> tuple[pathlib.Path, str]:
     import io
     import tarfile
     with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tf:
-        for member in tf.getmembers():
-            if member.name.startswith("/") or ".." in pathlib.PurePosixPath(member.name).parts or member.issym() or member.islnk():
-                raise RuntimeError("Unsafe path or link in release archive")
+        validate_archive(tf)
         tf.extractall(checkout, filter="data")
     (checkout / "RELEASE").write_text(release + "\n", encoding="ascii")
     digest = hashlib.sha256(archive.stdout).hexdigest()
