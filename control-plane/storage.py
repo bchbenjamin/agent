@@ -369,11 +369,77 @@ class SQLiteStore:
     def approve_task(self, task_id: str, expires_after: str | None = None) -> bool:
         with self.connect() as db:
             cur = db.execute(
-                "UPDATE tasks SET approved=1,status=CASE WHEN operation='owner_maintenance' THEN 'owner_action_required' ELSE 'queued' END,updated_at=? "
+                "UPDATE tasks SET approved=1,status='queued',updated_at=? "
                 "WHERE task_id=? AND status='approval_required' AND (? IS NULL OR created_at>?)",
                 (utcnow(), task_id, expires_after, expires_after),
             )
             return cur.rowcount > 0
+
+    def claim_approved_maintenance(self) -> dict[str, Any] | None:
+        """Atomically claim one newly approved fixed maintenance request.
+
+        Legacy owner_action_required rows are intentionally never consumed, so
+        an old approval cannot unexpectedly execute after installing this worker.
+        """
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            freshness_cutoff = (
+                datetime.now(timezone.utc) - timedelta(minutes=15)
+            ).isoformat()
+            row = db.execute(
+                "SELECT * FROM tasks WHERE target_node='oracle' AND operation='owner_maintenance' "
+                "AND status='queued' AND approved=1 AND requires_approval=1 AND updated_at>? "
+                "ORDER BY created_at LIMIT 1",
+                (freshness_cutoff,),
+            ).fetchone()
+            if row is None:
+                db.commit()
+                return None
+            changed = db.execute(
+                "UPDATE tasks SET status='running',claimed_at=?,updated_at=? "
+                "WHERE task_id=? AND status='queued' AND approved=1",
+                (utcnow(), utcnow(), row["task_id"]),
+            ).rowcount
+            db.commit()
+            return self.get_task(row["task_id"]) if changed == 1 else None
+
+    def expire_approved_maintenance(self) -> list[dict[str, Any]]:
+        """Expire approved deployments that were not claimed promptly."""
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(minutes=15)
+        ).isoformat()
+        now = utcnow()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE target_node='oracle' AND operation='owner_maintenance' "
+                "AND status='queued' AND approved=1 AND requires_approval=1 AND updated_at<=?",
+                (cutoff,),
+            ).fetchall()
+            for row in rows:
+                db.execute(
+                    "UPDATE tasks SET status='expired',error='Approved deployment was not claimed within 15 minutes',updated_at=?,completed_at=? WHERE task_id=? AND status='queued'",
+                    (now, now, row["task_id"]),
+                )
+            db.commit()
+        return [self._task_dict(row) for row in rows]
+
+    def fail_interrupted_maintenance(self) -> list[dict[str, Any]]:
+        """Fail in-flight deployments at worker startup; never replay uncertain work."""
+        now = utcnow()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE target_node='oracle' AND operation='owner_maintenance' "
+                "AND status='running'"
+            ).fetchall()
+            for row in rows:
+                db.execute(
+                    "UPDATE tasks SET status='failed',error=?,updated_at=?,completed_at=? WHERE task_id=? AND status='running'",
+                    ("Deployment executor restarted during an operation; no automatic replay. Inspect service health and backup.", now, now, row["task_id"]),
+                )
+            db.commit()
+        return [self._task_dict(row) for row in rows]
 
     def cancel_task(self, task_id: str) -> bool:
         """Cancel only work that has not been claimed by a node.
