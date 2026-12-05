@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import subprocess
 import tarfile
 from pathlib import Path
 
@@ -42,6 +43,16 @@ def test_git_archive_internal_symlinks_are_allowed():
         ("control_plane", "symlink", "control-plane"),
         ("node-agent/system_management", "symlink", "system-management"),
     ) as tar:
+        EXECUTOR.validate_archive(tar)
+
+
+def test_bootstrap_git_archive_omits_compatibility_links_and_passes_current_executor():
+    data = subprocess.check_output(
+        ["git", "archive", "--format=tar", "HEAD"], cwd=ROOT
+    )
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+        assert not any(member.issym() or member.islnk() for member in tar.getmembers())
+        assert tar.getmember("deployment/oracle/update-owner-controls.sh").isfile()
         EXECUTOR.validate_archive(tar)
 
 

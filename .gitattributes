@@ -1,0 +1,13 @@
+# The Oracle bootstrap executor predates safe internal-link validation and
+# rejects every archive symlink. These source-tree compatibility aliases are
+# not consumed by the fixed deployment installer, so omit them only from the
+# release archive. Normal Git checkouts retain the aliases unchanged.
+/control-plane/node_registry export-ignore
+/control-plane/task_router export-ignore
+/control_plane export-ignore
+/integrations/ai_gateway export-ignore
+/integrations/computer_use_linux export-ignore
+/integrations/simular_box export-ignore
+/node-agent/system_management export-ignore
+/node_agent export-ignore
+/personal_ai_api export-ignore
