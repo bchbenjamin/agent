@@ -79,6 +79,10 @@ api_files=(
  pai_mcp/adapter.py
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
+ pai_mcp/shared_skills/video-production/SKILL.md
+ pai_mcp/shared_skills/video-production/UPSTREAM.json
+ pai_mcp/shared_skills/video-production/reference/repositories.md
+ pai_mcp/shared_skills/video-production/reference/repositories.json
 )
 executor_file=deployment/oracle/maintenance-executor.py
 executor_unit=deployment/oracle/coneale-maintenance-executor.service
@@ -329,6 +333,9 @@ if [[ "$reuse_approval" == 0 ]]; then
  rm -f "$backup/new-api-token"
 fi
 for f in "${api_files[@]}"; do
+ if [[ "$f" == pai_mcp/shared_skills/video-production/* ]]; then
+  install -d -o root -g root -m 0755 "$(dirname "$api/$f")"
+ fi
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"
 done
 install -o root -g root -m 0750 "$stage/$executor_file" /usr/local/libexec/coneale-maintenance-executor.py
