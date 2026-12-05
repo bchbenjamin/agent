@@ -22,7 +22,8 @@ ProtectSystem=full
 ProtectHome=read-only
 ReadWritePaths=/home/bchbenjamin /var/lib/pai-agent
 LockPersonality=true
-MemoryDenyWriteExecute=true
+# Development workers must allow V8 JIT, WebAssembly and native compilation.
+MemoryDenyWriteExecute=false
 
 [Install]
 WantedBy=multi-user.target
