@@ -1,0 +1,119 @@
+[
+  {
+    "id": "rea-video",
+    "repository": "https://github.com/JuneYaooo/rea-video",
+    "commit": "93fd51cbeeeb21d4f1a6f0f77256fe816369a0cc",
+    "license_metadata": "Apache-2.0",
+    "reference": "skills/rea-video/SKILL.md",
+    "purpose": "shot breakdown and VIDEO.md",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "opus-prompts",
+    "repository": "https://github.com/yihui-dev/awesome-opus5-5-videos",
+    "commit": "92aee2f586ac0715cb3cbcb6384834f98a33383d",
+    "license_metadata": "MIT",
+    "reference": "README.md",
+    "purpose": "prompt inspiration; respect third-party rights",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "lemo-opuscar",
+    "repository": "https://github.com/lemomo-ai/lemo-opuscar",
+    "commit": "439b98af08b04400f8fd8a8dd19cd773c0c96532",
+    "license_metadata": "NOASSERTION",
+    "reference": "plugin/skills/lemo-opuscar/SKILL.md",
+    "purpose": "cinematic styles; license review before reuse",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "effectcraft",
+    "repository": "https://github.com/storytold/effectcraft",
+    "commit": "0702e31545ece58f74b74884307e1ea3ba93ce17",
+    "license_metadata": "Apache-2.0",
+    "reference": "README.md",
+    "purpose": "Rust compositing, optional worker",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "pixelfx",
+    "repository": "https://github.com/patch-gg/pixelfx",
+    "commit": "5294518ce7c72e48b6100a744596e0acf57f2826",
+    "license_metadata": "MIT",
+    "reference": "skills/pixelfx/SKILL.md",
+    "purpose": "pixel animation",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "comfyui",
+    "repository": "https://github.com/Comfy-Org/ComfyUI",
+    "commit": "8c0b9b2e2c908dc4c708eae46b65b08ee90a9d6a",
+    "license_metadata": "GPL-3.0",
+    "reference": "README.md",
+    "purpose": "GPU worker only; check model licenses",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "remotion",
+    "repository": "https://github.com/remotion-dev/remotion",
+    "commit": "e23559c407c47c3bd79fc147e2ff16d621fad9fb",
+    "license_metadata": "NOASSERTION",
+    "reference": "README.md",
+    "purpose": "React video; check current license eligibility",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "remotion-skills",
+    "repository": "https://github.com/remotion-dev/skills",
+    "commit": "10b5cd071dbddba63e0cf14f651a0dea529eae53",
+    "license_metadata": "unclassified",
+    "reference": "skills/remotion-best-practices/SKILL.md",
+    "purpose": "Remotion agent guidance",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "hyperframes",
+    "repository": "https://github.com/heygen-com/hyperframes",
+    "commit": "de9ad3a03b794f9226d965e46c946aedb6063479",
+    "license_metadata": "Apache-2.0",
+    "reference": "skills/hyperframes/SKILL.md",
+    "purpose": "HTML video; optional browser worker",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "three",
+    "repository": "https://github.com/mrdoob/three.js",
+    "commit": "afd453f49e3417ae07a4dcd0434176b0d64a507a",
+    "license_metadata": "MIT",
+    "reference": "README.md",
+    "purpose": "3D WebGL",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "gsap",
+    "repository": "https://github.com/greensock/GSAP",
+    "commit": "5e6c35ff8eedea12d4f229129def635277d8b0f2",
+    "license_metadata": "unclassified",
+    "reference": "README.md",
+    "purpose": "timeline; verify usage and redistribution terms",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "blender-mcp",
+    "repository": "https://github.com/ahujasid/mcp-for-blender",
+    "commit": "69efd711b98d028424098e6deeb77f0327e2dcd6",
+    "license_metadata": "GPL-3.0",
+    "reference": "README.md",
+    "purpose": "local Blender bridge, scoped session only",
+    "mode": "reference-only; runtime on demand"
+  },
+  {
+    "id": "ffmpeg",
+    "repository": "https://github.com/FFmpeg/FFmpeg",
+    "commit": "f9808ae2ce7ecc3d357fea3c94d32e6853217631",
+    "license_metadata": "configuration-dependent",
+    "reference": "README.md",
+    "purpose": "encoding and media inspection",
+    "mode": "reference-only; runtime on demand"
+  }
+]

@@ -33,11 +33,18 @@ def test_all_registered_skills_have_pinned_files(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read"]})
     rows=json.loads((ROOT/"pai_mcp/capability_catalog.json").read_text())["capabilities"]
     skills=[r["id"] for r in rows if r["kind"]=="skill"]
-    assert len(skills)==18
+    assert len(skills)==19
     for name in skills:
         data=m.read_shared_skill(name)
         assert data["text"].startswith("---")
         info=json.loads(m.read_shared_skill(name,"UPSTREAM.json")["text"])
+        if name=="video-production":
+            assert info["catalog"]=="reference/repositories.json"
+            assert "Pinned video-production references" in m.read_shared_skill(name,"reference/repositories.md")["text"]
+            catalog=json.loads((ROOT/"pai_mcp/shared_skills/video-production/reference/repositories.json").read_text())
+            assert len(catalog)==13 and len({r["id"] for r in catalog})==13
+            assert all(len(r["commit"])==40 for r in catalog)
+            continue
         assert len(info["commit"])==40
         assert m.read_shared_skill(name,"LICENSE")["text"]
         if name!="unslop-anything":
