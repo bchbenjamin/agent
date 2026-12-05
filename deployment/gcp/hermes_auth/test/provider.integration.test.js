@@ -420,7 +420,7 @@ test('legacy owner portal is read-only; owner decisions use Telegram buttons onl
   assert.equal(response.status,200);
   html=await response.text();csrf=csrfOf(html);
   assert.match(html,/This page is read-only/);
-  assert.match(html,/&lt;script&gt;fixture&lt;/script&gt;/);
+  assert.ok(html.includes('&lt;script&gt;fixture&lt;/script&gt;'));
   assert.doesNotMatch(html,/action="\/pi\/auth\/approvals\/resolve"|Approve this task|Deny this task/);
   assert.equal(decisions.length,0);
   const denied=await call(path+'/resolve',{task:approvalTask.task_id,intent:'approve',csrf,digest:'valid'});
