@@ -120,3 +120,12 @@ def test_executor_passes_the_actual_hashed_archive_to_installer(tmp_path, monkey
         "claimed_at": "now",
         "payload": {"action": "deploy_hermes_control_plane", "release": sha},
     })
+
+def test_video_skill_catalog_and_files_are_deployed_together():
+    installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
+    for name in ("SKILL.md", "UPSTREAM.json", "reference/repositories.md", "reference/repositories.json"):
+        relative = "pai_mcp/shared_skills/video-production/" + name
+        assert relative in installer
+        assert (ROOT / relative).is_file()
+    assert 'install -d -o root -g root -m 0755 "$(dirname "$api/$f")"' in installer
+    assert 'for f in "${api_files[@]}"; do paths+=("$api/$f"); done' in installer
