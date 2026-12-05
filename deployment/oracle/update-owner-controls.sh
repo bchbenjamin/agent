@@ -15,9 +15,18 @@ if [[ "${2:-}" == "--approved-task-id" ]]; then
  approved_task_id=${3:-}
  [[ $# == 3 && "$approved_task_id" =~ ^task_[a-f0-9]{24}$ ]] || { echo 'Invalid approved-task invocation.' >&2; exit 1; }
  [[ "$approved_task_id" == "${CONEALE_APPROVED_TASK_ID:-}" && "$release" == "${CONEALE_APPROVED_RELEASE:-}" ]] || { echo 'Task or release does not match executor authorization.' >&2; exit 1; }
- [[ "${CONEALE_APPROVED_ARCHIVE_SHA256:-}" =~ ^[0-9a-f]{64}$ && -f "${CONEALE_APPROVED_ARCHIVE_PATH:-}" && ! -L "$CONEALE_APPROVED_ARCHIVE_PATH" ]] || { echo 'Approved source archive integrity metadata is missing.' >&2; exit 1; }
+ [[ "${CONEALE_APPROVED_ARCHIVE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || { echo 'Approved source archive integrity metadata is missing.' >&2; exit 1; }
+ archive=${CONEALE_APPROVED_ARCHIVE_PATH:-}
+ # The initial executor passed source/release.tar, but stored it beside source.
+ # Accept that legacy locator only within a private, root-owned executor stage.
+ if [[ "$archive" == "$stage/release.tar" && ! -e "$archive" ]]; then
+  [[ "$stage" =~ ^/var/lib/coneale-maintenance/staging/release-[A-Za-z0-9_]+/source$ ]] &&
+   [[ $(stat -c '%u:%a' -- "$stage/..") == 0:700 ]] || { echo 'Untrusted legacy archive location.' >&2; exit 1; }
+  archive="$stage/../release.tar"
+ fi
+ [[ -f "$archive" && ! -L "$archive" && $(stat -c '%u:%a' -- "$archive") == 0:600 ]] || { echo 'Approved source archive is missing or has unsafe permissions.' >&2; exit 1; }
  [[ -f "$stage/SOURCE_ARCHIVE_SHA256" && "$(cat "$stage/SOURCE_ARCHIVE_SHA256")" == "$CONEALE_APPROVED_ARCHIVE_SHA256" ]] || { echo 'Approved source archive manifest mismatch.' >&2; exit 1; }
- archive_actual=$(sha256sum -- "$CONEALE_APPROVED_ARCHIVE_PATH" | cut -d' ' -f1)
+ archive_actual=$(sha256sum -- "$archive" | cut -d' ' -f1)
  [[ "$archive_actual" == "$CONEALE_APPROVED_ARCHIVE_SHA256" ]] || { echo 'Approved source archive checksum mismatch.' >&2; exit 1; }
  python3 - "$stage/RELEASE" "$approved_task_id" "$release" <<'PY'
 import json,pathlib,sqlite3,sys
@@ -148,8 +157,10 @@ systemctl is-active --quiet coneale-maintenance-executor.service && executor_was
 systemctl is-enabled --quiet coneale-maintenance-executor.service && executor_was_enabled=1 || true
 backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
 chmod 700 "$backup"
-paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /var/lib/hermes-auth/same-bot-approvals.json /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
+paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
 paths+=("$maintenanceenv")
+relay_state=/var/lib/hermes-auth/same-bot-approvals.json
+if [[ -f "$relay_state" && ! -L "$relay_state" ]]; then cp -a --parents "$relay_state" "$backup"; fi
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done
 for p in "${paths[@]}"; do
@@ -212,10 +223,9 @@ rollback() {
    runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli revoke-client --client-id "$client" >/dev/null
   fi
   local restore_ok=1
-  systemctl disable --now coneale-maintenance-executor.service >/dev/null 2>&1 || true
-  systemctl daemon-reload || restore_ok=0
-  if [[ "$executor_was_enabled" == 1 ]]; then systemctl enable coneale-maintenance-executor.service || restore_ok=0; fi
-  if [[ "$executor_was_active" == 1 && -z "$approved_task_id" ]]; then systemctl restart coneale-maintenance-executor.service || restore_ok=0; fi
+  if [[ -z "$approved_task_id" ]]; then
+   systemctl disable --now coneale-maintenance-executor.service >/dev/null 2>&1 || true
+  fi
   for unit in personal-ai-api personal-ai-mcp hermes-auth; do
     systemctl reset-failed "$unit.service" || restore_ok=0
   done
@@ -225,6 +235,9 @@ rollback() {
   systemctl restart personal-ai-mcp.service || restore_ok=0
   systemctl reset-failed hermes-auth.service || restore_ok=0
   systemctl restart hermes-auth.service || restore_ok=0
+  systemctl daemon-reload || restore_ok=0
+  if [[ "$executor_was_enabled" == 1 ]]; then systemctl enable coneale-maintenance-executor.service || restore_ok=0; fi
+  if [[ "$executor_was_active" == 1 && -z "$approved_task_id" ]]; then systemctl restart coneale-maintenance-executor.service || restore_ok=0; fi
   local ready=0
   for _ in $(seq 1 30); do
     if probe_services && probe_mcp && probe_auth_health; then ready=1; break; fi
@@ -405,6 +418,22 @@ systemctl is-enabled --quiet coneale-maintenance-executor.service || { echo 'Mai
 echo "Installed owner controls release $release. Backup: $backup"
 echo "API, MCP unauthorized rejection, OAuth revision and maintenance executor verified."
 # The existing polling client is adapted in place; no second bot poller is installed.
-bash "$stage/deployment/oracle/install-same-bot-transport.sh" "$stage" "$backup"
+if [[ -z "$approved_task_id" ]]; then
+ bash "$stage/deployment/oracle/install-same-bot-transport.sh" "$stage" "$backup"
+else
+ phase=telegram-polling
+ relay_ready=0
+ for _ in $(seq 1 20); do
+  if probe_auth_health owner-controls-v7 && python3 - "$probe_dir/health.json" <<'PY_HEALTH'
+import json,sys
+with open(sys.argv[1]) as stream:
+    report = json.load(stream)
+raise SystemExit(0 if report.get("same_bot_polling") is True else 1)
+PY_HEALTH
+  then relay_ready=1; break; fi
+  sleep 1
+ done
+ [[ "$relay_ready" == 1 ]] || { echo 'Existing Telegram bot polling did not recover.' >&2; false; }
+fi
 echo 'Existing Hermes Telegram polling transport and single-click owner approvals installed.'
 trap - ERR INT TERM
