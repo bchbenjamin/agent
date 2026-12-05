@@ -395,7 +395,7 @@ test('owner session manager requires authenticated cookie and CSRF', async () =>
  assert.match(await (await call('/pi/auth/sessions')).text(),/Manage sessions/);
 });
 
-test('owner portal requires login, CSRF, same origin, exact pending task and explicit POST',async()=>{
+test('legacy owner portal is read-only; owner decisions use Telegram buttons only',async()=>{
   const cookies=new Map();
   const forwarded={host:'relay-gcp.bchbenjamin.in','x-forwarded-host':'relay-gcp.bchbenjamin.in','x-forwarded-proto':'https'};
   const path='/pi/auth/approvals', query='?task='+approvalTask.task_id+'&intent=approve';
@@ -408,52 +408,23 @@ test('owner portal requires login, CSRF, same origin, exact pending task and exp
   let response=await call(path+query);
   assert.equal(response.status,200);
   let html=await response.text(),csrf=csrfOf(html);
-  assert.ok(csrf&&html.includes('Verify your identity')&&!html.includes('fixture</script>'));
+  assert.ok(csrf&&html.includes('original Telegram message')&&!html.includes('fixture</script>'));
   assert.equal(response.headers.get('referrer-policy'),'strict-origin');
-  assert.match(html,/Signing in does not approve a task/);
   assert.equal(decisions.length,0);
   response=await call(path+'/resolve',{task:approvalTask.task_id,intent:'approve',csrf,digest:'invalid'});
-  assert.equal(response.status,403);
+  assert.equal(response.status,410);
+  assert.equal(decisions.length,0);
   response=await call(path+'/login',{task:approvalTask.task_id,intent:'approve',csrf,method:'password',email:'owner@example.test',credential:testPassword});
   assert.equal(response.status,303,await response.clone().text());
   response=await call(path+query);
   assert.equal(response.status,200);
   html=await response.text();csrf=csrfOf(html);
-  const digest=html.match(/name="digest" value="([a-f0-9]+)"/)?.[1];
-  assert.ok(csrf&&digest&&html.includes('&lt;script&gt;fixture&lt;/script&gt;'));
-  assert.match(html,/not approved yet/);
-  assert.match(html,/Reason: Run the requested task/);
-  assert.match(html,/Expected consequences:/);
-  assert.doesNotMatch(html,/<label[^>]*>\s*Fresh authenticator code|name=\"stepup\"|<input[^>]*one-time-code/i);
-  const secondPage=await call(path+query);
-  assert.equal(csrfOf(await secondPage.text()),csrf,'opening another review must not invalidate the original');
+  assert.match(html,/This page is read-only/);
+  assert.match(html,/&lt;script&gt;fixture&lt;/script&gt;/);
+  assert.doesNotMatch(html,/action="\/pi\/auth\/approvals\/resolve"|Approve this task|Deny this task/);
   assert.equal(decisions.length,0);
-  const decision={task:approvalTask.task_id,intent:'approve',csrf,digest};
-  const badOrigin=await call(path+'/resolve',decision,'null');
-  assert.equal(badOrigin.status,403);
-  assert.match(await badOrigin.text(),/Decision not confirmed/);
-  assert.equal((await call(path+'/resolve',decision,'https://evil.example')).status,403);
-  assert.equal((await call(path+'/resolve',{...decision,csrf:'wrong'})).status,403);
-  assert.equal((await call(path+'/resolve',{...decision,digest:'wrong'})).status,409);
+  const denied=await call(path+'/resolve',{task:approvalTask.task_id,intent:'approve',csrf,digest:'valid'});
+  assert.equal(denied.status,410);
   assert.equal(decisions.length,0);
-  response=await call(path+'/resolve',decision);
-  assert.equal(response.status,200,await response.clone().text());
-  assert.match(await response.text(),/Approval recorded by the control plane/);
-  assert.equal(decisions.length,1);
-  response=await call(path+'/resolve',decision);
-  assert.ok([403,409].includes(response.status));
-  assert.equal(decisions.length,1);
-
-  let logoutCsrf=csrf;
-  for (const [task,intent] of [[criticalTask,'approve'],[criticalSecond,'approve'],[criticalThird,'deny']]) {
-    const page=await call(path+'?task='+task.task_id+'&intent='+intent);
-    const criticalHtml=await page.text();
-    const criticalDecision={task:task.task_id,intent,csrf:csrfOf(criticalHtml),digest:criticalHtml.match(/name=\"digest\" value=\"([a-f0-9]+)\"/)[1]};
-    assert.doesNotMatch(criticalHtml,/<label[^>]*>\s*Fresh authenticator code|name=\"stepup\"|<input[^>]*one-time-code/i);
-    const confirmed=await call(path+'/resolve',criticalDecision);
-    assert.equal(confirmed.status,200,await confirmed.clone().text());
-    assert.equal(decisions.length,task===criticalTask?2:task===criticalSecond?3:4);
-  }
-  assert.equal((await call(path+'/logout',{csrf:logoutCsrf})).status,303);
-  assert.match(await (await call(path)).text(),/Verify your identity/);
+  assert.equal((await call(path+'/logout',{csrf})).status,303);
 });
