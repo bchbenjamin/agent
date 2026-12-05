@@ -24,6 +24,9 @@ def archive_with(*entries):
             if kind == "file":
                 member.size = 1
                 tar.addfile(member, io.BytesIO(b"x"))
+            elif kind == "dir":
+                member.type = tarfile.DIRTYPE
+                tar.addfile(member)
             else:
                 member.type = tarfile.SYMTYPE if kind == "symlink" else tarfile.LNKTYPE
                 member.linkname = link
