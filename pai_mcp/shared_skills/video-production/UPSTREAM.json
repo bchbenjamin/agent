@@ -1,0 +1,7 @@
+{
+  "name": "video-production",
+  "mode": "original curated multi-repository adapter",
+  "runtime": "reference-only; ffmpeg existing worker runtime",
+  "catalog": "reference/repositories.json",
+  "as_of": "2026-12-05"
+}

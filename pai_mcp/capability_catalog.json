@@ -399,6 +399,18 @@
         "existing owner task runner"
       ],
       "doc": "docs/deployment/owner-soul.md"
+    },
+    {
+      "id": "video-production",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; approved worker submit_task/get_task",
+      "state": "staged-reference-skill",
+      "dependencies": [
+        "13 pinned repositories",
+        "ffmpeg/ffprobe (worker probe required)"
+      ],
+      "doc": "docs/deployment/video-production.md"
     }
   ]
 }
