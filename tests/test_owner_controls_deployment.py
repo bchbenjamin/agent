@@ -129,3 +129,10 @@ def test_video_skill_catalog_and_files_are_deployed_together():
         assert (ROOT / relative).is_file()
     assert 'install -d -o root -g root -m 0755 "$(dirname "$api/$f")"' in installer
     assert 'for f in "${api_files[@]}"; do paths+=("$api/$f"); done' in installer
+
+def test_study_guidance_is_in_approved_installer():
+    installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
+    for name in ("SKILL.md","UPSTREAM.json","reference/notes-prompt.md","reference/workflow.md"):
+        path="pai_mcp/shared_skills/study-notes/"+name
+        assert path in installer and (ROOT/path).is_file()
+    assert "pai_mcp/shared_skills/study-notes/*" in installer

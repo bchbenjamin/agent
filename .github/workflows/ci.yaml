@@ -34,6 +34,16 @@ jobs:
         run: |
           PAI_DB_PATH=/tmp/pai-ci.sqlite3 pytest -q
 
+  study-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r pai_mcp/shared_skills/study-notes/requirements.txt
+      - run: python tests/study_worker_acceptance.py
+
   oauth-handoff:
     runs-on: ubuntu-latest
     defaults:

@@ -393,6 +393,7 @@ def discover_addons(query: str = "") -> dict[str, Any]:
     routes={
         "computer-use-linux": ["desktop_action","desktop_plan","desktop_result"],
         "filesystem": ["file_action","get_task"],
+        "study-notes": ["read_shared_skill","study_list_resources","study_prepare_sources","study_inspect_sources","study_extract_figures","study_get_generation_packet","study_submit_section","study_validate_notes","study_package_notes","study_get_job","study_read_artifact","study_result"],
         "owner-soul": ["read_owner_soul","get_task"],
         "browser": ["browser_fetch","browser_start","browser_action","get_task"],
         "beeper": ["list_integrations","read_integration"],
@@ -405,7 +406,7 @@ def discover_addons(query: str = "") -> dict[str, Any]:
     words=query.lower().split()
     for row in rows:
         search=json.dumps(row).lower()
-        aliases={"computer-use-linux":"desktop click screenshot mouse keyboard graphical GUI Wayland Chrome", "filesystem":"file directory list read write edit project workspace","beeper":"Telegram WhatsApp messages chat","knowledge":"Hister Nogon documents search","simular_box":"box remote browser","browser":"web browser tabs navigate","shared_memory":"memory recall context"}
+        aliases={"computer-use-linux":"desktop click screenshot mouse keyboard graphical GUI Wayland Chrome", "filesystem":"file directory list read write edit project workspace","beeper":"Telegram WhatsApp messages chat","knowledge":"Hister Nogon documents search","simular_box":"box remote browser","browser":"web browser tabs navigate","shared_memory":"memory recall context", "study-notes":"academic study learn notes textbook syllabus PDF diagrams Notion Markdown figures faculty"}
         search+=" "+aliases.get(row["id"],"").lower()
         if words and not any(w in search for w in words):continue
         result.append({**row,"tools":routes.get(row["id"],["read_shared_skill"] if row["kind"]=="skill" else [])})
@@ -476,6 +477,97 @@ def get_task(task_id: str):
         summary["screenshot"] = data.get("image_metadata", {})
         return [TextContent(type="text", text=json.dumps(summary)), ImageContent(type="image", data=encoded, mimeType="image/jpeg")]
     return task
+
+
+
+# Study tasks use only the enrolled trusted Pi and the existing task router.
+_STUDY_LAUNCHER = "import os,sys; from pathlib import Path; p=Path.home()/'.local/share/coneale-study/venv/bin/python'; s=Path.home()/'.hermes-pi/skills/study-notes/scripts/study.py'; os.execv(str(p),[str(p),str(s),*sys.argv[1:]])"
+_STUDY_READ = {"resources","probe","status","search","read_page","figures","preview","figure_preview","prompt","read_section","artifact"}
+_STUDY_WRITE = {"prepare","crop","ocr","write_section","validate","package"}
+
+def _study_task(action: str, args: dict[str, Any]) -> dict[str, Any]:
+    if action not in _STUDY_READ | _STUDY_WRITE or not isinstance(args,dict):
+        raise ValueError("Unknown study action")
+    scopes=set(client_capabilities()["scopes"])
+    required={"terminal:execute","files:read"}
+    if action in _STUDY_WRITE:
+        required.add("files:write")
+    if not required <= scopes:
+        raise PermissionError("Study requires existing terminal and appropriate file scopes")
+    encoded=json.dumps(args,ensure_ascii=False,separators=(",",":"))
+    if len(encoded)>14000:
+        raise ValueError("Study request too large; paginate or append section chunks")
+    return submit_task("pi5","exec",{"argv":["python3","-c",_STUDY_LAUNCHER,action,encoded],"timeout":120})
+
+@server.tool()
+def study_list_resources() -> dict[str, Any]:
+    """List user-supplied academic files in the trusted worker inbox. Poll study_result/get_task."""
+    return _study_task("resources",{})
+
+@server.tool()
+def study_prepare_sources(title: str, topics: list[str], sources: list[dict[str, Any]]) -> dict[str, Any]:
+    """Create a private module job from exact syllabus topics and selected PDF/source page ranges. Poll result."""
+    return _study_task("prepare",{"title":title,"topics":topics,"sources":sources})
+
+@server.tool()
+def study_inspect_sources(action: Literal["probe","search","read_page","figures","preview","figure_preview","ocr","read_section"], arguments: dict[str, Any]) -> dict[str, Any]:
+    """Inspect supplied materials, search/read source pages, preview diagrams or OCR a scanned PDF page. See study-notes workflow."""
+    return _study_task(action,arguments)
+
+@server.tool()
+def study_extract_figures(job_id: str, source_id: str, page: int, bbox: list[float], caption: str) -> dict[str, Any]:
+    """Extract a verified original figure region in PDF points, with provenance and local Markdown reference."""
+    return _study_task("crop",{"job_id":job_id,"source_id":source_id,"page":page,"bbox":bbox,"caption":caption})
+
+@server.tool()
+def study_get_generation_packet(job_id: str) -> dict[str, Any]:
+    """Return the exact job topics and available prompt/learn guidance. The active model writes the notes, not this tool."""
+    return _study_task("prompt",{"job_id":job_id})
+
+@server.tool()
+def study_submit_section(job_id: str, topic_index: int, markdown: str, append: bool=False) -> dict[str, Any]:
+    """Write one model-generated topic section with exact syllabus H1, source references and managed figures."""
+    return _study_task("write_section",{"job_id":job_id,"topic_index":topic_index,"markdown":markdown,"append":append})
+
+@server.tool()
+def study_validate_notes(job_id: str) -> dict[str, Any]:
+    """Check structural coverage, references and image hashes. A separate source-grounded semantic review is required."""
+    return _study_task("validate",{"job_id":job_id})
+
+@server.tool()
+def study_package_notes(job_id: str, allow_partial: bool=False) -> dict[str, Any]:
+    """Package validated Markdown and referenced image files into an integrity-checked ZIP."""
+    return _study_task("package",{"job_id":job_id,"allow_partial":allow_partial})
+
+@server.tool()
+def study_get_job(job_id: str, figure_offset: int=0, figure_limit: int=20) -> dict[str, Any]:
+    """Get a study job's selected sources, figures, progress and artifact readiness."""
+    return _study_task("status",{"job_id":job_id,"figure_offset":figure_offset,"figure_limit":figure_limit})
+
+@server.tool()
+def study_read_artifact(job_id: str, offset: int=0, limit: int=12000) -> dict[str, Any]:
+    """Retrieve bounded base64 ZIP chunks; verify full SHA-256 after reassembly."""
+    return _study_task("artifact",{"job_id":job_id,"offset":offset,"limit":limit})
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def study_result(task_id: str) -> list[TextContent | ImageContent]:
+    """Read an authorized study task result, including an actual MCP image for PDF preview."""
+    scopes=set(client_capabilities()["scopes"])
+    if not {"terminal:execute","files:read"} <= scopes:
+        raise PermissionError("Study result requires terminal and file read scopes")
+    task=_api("GET",f"/v1/tasks/{quote(task_id,safe='')}")
+    argv=(task.get("payload") or {}).get("argv")
+    if task.get("target_node")!="pi5" or task.get("operation")!="exec" or not isinstance(argv,list) or len(argv)!=5 or argv[:3]!=["python3","-c",_STUDY_LAUNCHER] or argv[3] not in _STUDY_READ|_STUDY_WRITE:
+        raise ValueError("Not a study task")
+    if task.get("status")!="completed":
+        return [TextContent(type="text",text=json.dumps({"task_id":task_id,"status":task.get("status"),"error":task.get("error"),"result":task.get("result")}))]
+    data=json.loads(task["result"]["stdout"])
+    if argv[3] in {"preview","figure_preview"}:
+        encoded=data.pop("base64",None)
+        if data.get("mime")!="image/jpeg" or not isinstance(encoded,str) or len(encoded)>24000 or not base64.b64decode(encoded,validate=True).startswith(b"\xff\xd8"):
+            raise ValueError("Invalid study preview")
+        return [TextContent(type="text",text=json.dumps(data)),ImageContent(type="image",data=encoded,mimeType="image/jpeg")]
+    return [TextContent(type="text",text=json.dumps(data,ensure_ascii=False))]
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))

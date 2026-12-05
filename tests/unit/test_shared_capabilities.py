@@ -33,11 +33,15 @@ def test_all_registered_skills_have_pinned_files(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read"]})
     rows=json.loads((ROOT/"pai_mcp/capability_catalog.json").read_text())["capabilities"]
     skills=[r["id"] for r in rows if r["kind"]=="skill"]
-    assert len(skills)==19
+    assert len(skills)==20
     for name in skills:
         data=m.read_shared_skill(name)
         assert data["text"].startswith("---")
         info=json.loads(m.read_shared_skill(name,"UPSTREAM.json")["text"])
+        if name=="study-notes":
+            assert info["original_prompt"]=="not recovered verbatim"
+            assert m.read_shared_skill(name,"reference/workflow.md")["text"]
+            continue
         if name=="video-production":
             assert info["catalog"]=="reference/repositories.json"
             assert "Pinned video-production references" in m.read_shared_skill(name,"reference/repositories.md")["text"]
