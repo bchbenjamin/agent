@@ -77,7 +77,7 @@ and the full consolidation remain outstanding.
   thirteen tools; desktop screenshot/input tools from newer source are not
   deployed or exposed to this client.
 - Owner maintenance request `task_90aa2117e1bd694681e02bcb` is approved but
-  remains `owner_action_required`, with no execution result. It targets the
+  remains a legacy `owner_action_required` task, with no execution result. It targets the
   previously reviewed release `75272f4cfcfa5db08f5ae6c7d668bd1a47f11c26`.
   Approval authorizes the owner-local deployment procedure; it does not mean
   that deployment occurred. The local administrator installer requires an

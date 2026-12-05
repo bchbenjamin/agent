@@ -37,3 +37,19 @@ def test_owner_controls_installer_copies_runtime_config_imported_by_mcp():
     mcp = (ROOT / "pai_mcp/server.py").read_text()
     assert "from control_plane.config import api_base_url" in mcp
     assert "control-plane/config.py" in installer
+
+
+def test_production_maintenance_executor_is_fixed_and_installed_with_rollback_support():
+    installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
+    executor = (ROOT / "deployment/oracle/maintenance-executor.py").read_text()
+    unit = (ROOT / "deployment/oracle/coneale-maintenance-executor.service").read_text()
+    assert "--approved-task-id" in installer
+    assert "CONEALE_APPROVED_ARCHIVE_SHA256" in installer
+    assert "payload_json" in installer and "status" in installer
+    assert "/usr/local/libexec/coneale-maintenance-executor.py" in installer
+    assert "systemctl daemon-reload" in installer
+    assert "deployment/oracle/update-owner-controls.sh" in executor
+    assert "git" in executor and "merge-base" in executor
+    assert "requires_approval" in executor and "deploy:execute" in executor
+    assert "ProtectSystem=full" in unit and "NoNewPrivileges=yes" in unit
+    assert "owner_action_required" not in executor

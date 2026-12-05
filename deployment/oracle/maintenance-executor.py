@@ -1,0 +1,194 @@
+#!/opt/personal-ai/.venv/bin/python
+"""Single-purpose executor for Telegram-approved control-plane releases.
+
+This process is intentionally the only automatic production maintenance path.
+It claims only fresh queued owner_maintenance rows, downloads the exact commit
+named in the owner-reviewed task, verifies the fetched Git object, and invokes
+the fixed rollback-capable installer. It never executes task-supplied commands.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+
+from control_plane.audit.logger import AuditLogger
+from control_plane.owner_maintenance import ACTION, TARGET, validate_request
+from control_plane.storage import get_store
+
+LOG = logging.getLogger("coneale-maintenance-executor")
+REPO = "https://github.com/bchbenjamin/coneale-infrastructure.git"
+STAGE_ROOT = pathlib.Path("/var/lib/coneale-maintenance/staging")
+ALLOWED_DEPLOY_SCRIPT = "deployment/oracle/update-owner-controls.sh"
+POLL_SECONDS = 5
+MAX_SECONDS = 900
+SCRIPT_PATH = pathlib.Path(__file__)
+
+
+def audit(task: dict[str, Any], operation: str, result: str, details: dict[str, Any]) -> None:
+    AuditLogger().log(
+        task["client_id"], task["user_identity"], TARGET,
+        operation, task["task_id"], "owner_approved", result,
+        details=details,
+    )
+
+
+def run_checked(argv: list[str], *, timeout: int, cwd: pathlib.Path | None = None) -> str:
+    result = subprocess.run(
+        argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, timeout=timeout, check=False, text=True,
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"},
+    )
+    if result.returncode != 0:
+        # Do not store or log arbitrary child output: it can contain secrets.
+        raise RuntimeError(f"{pathlib.Path(argv[0]).name} exited with status {result.returncode}")
+    return result.stdout.strip()
+
+
+def stage_release(release: str) -> tuple[pathlib.Path, str]:
+    if len(release) != 40 or any(ch not in "0123456789abcdef" for ch in release):
+        raise ValueError("Approved release is not a full lowercase Git SHA")
+    STAGE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if STAGE_ROOT.is_symlink() or STAGE_ROOT.stat().st_uid != 0 or STAGE_ROOT.stat().st_mode & 0o077:
+        raise RuntimeError("Maintenance staging directory permissions are unsafe")
+    stage = pathlib.Path(tempfile.mkdtemp(prefix="release-", dir=STAGE_ROOT))
+    repo = stage / "repo"
+    repo.mkdir(mode=0o700)
+    run_checked(["git", "init", "--quiet", str(repo)], timeout=15)
+    run_checked(["git", "-C", str(repo), "remote", "add", "origin", REPO], timeout=15)
+    # Only install a commit reachable from the reviewed canonical main branch.
+    # The task's exact SHA is then checked against the Git object and archive.
+    run_checked(["git", "-C", str(repo), "fetch", "--quiet", "--filter=blob:none", "origin", "refs/heads/main:refs/remotes/origin/main"], timeout=180)
+    run_checked(["git", "-C", str(repo), "fetch", "--quiet", "--filter=blob:none", "origin", release], timeout=120)
+    fetched = run_checked(["git", "-C", str(repo), "rev-parse", f"{release}^{{commit}}"], timeout=15)
+    main_head = run_checked(["git", "-C", str(repo), "rev-parse", "refs/remotes/origin/main^{commit}"], timeout=15)
+    if fetched != release:
+        raise RuntimeError("Fetched Git object does not match the approved release SHA")
+    try:
+        run_checked(["git", "-C", str(repo), "merge-base", "--is-ancestor", release, main_head], timeout=15)
+    except RuntimeError as exc:
+        raise RuntimeError("Approved release is not reachable from canonical main") from exc
+    run_checked(["git", "-C", str(repo), "checkout", "--quiet", "--detach", fetched], timeout=30)
+    checkout = stage / "source"
+    checkout.mkdir(mode=0o700)
+    archive = subprocess.run(
+        ["git", "-C", str(repo), "archive", "--format=tar", fetched],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, check=False,
+    )
+    if archive.returncode != 0 or len(archive.stdout) > 32 * 1024 * 1024:
+        raise RuntimeError("Reviewed source archive failed validation")
+    archive_path = stage / "release.tar"
+    archive_path.write_bytes(archive.stdout)
+    archive_path.chmod(0o600)
+    import io
+    import tarfile
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tf:
+        for member in tf.getmembers():
+            if member.name.startswith("/") or ".." in pathlib.PurePosixPath(member.name).parts or member.issym() or member.islnk():
+                raise RuntimeError("Unsafe path or link in release archive")
+        tf.extractall(checkout, filter="data")
+    (checkout / "RELEASE").write_text(release + "\n", encoding="ascii")
+    digest = hashlib.sha256(archive.stdout).hexdigest()
+    (checkout / "SOURCE_ARCHIVE_SHA256").write_text(digest + "\n", encoding="ascii")
+    if not (checkout / ALLOWED_DEPLOY_SCRIPT).is_file():
+        raise RuntimeError("Approved release is missing the fixed deployment installer")
+    return checkout, digest
+
+
+def execute(task: dict[str, Any]) -> None:
+    task_id = task["task_id"]
+    try:
+        payload = validate_request(task.get("target_node"), task.get("payload"))
+        if (
+            task.get("operation") != "owner_maintenance"
+            or task.get("status") != "running"
+            or task.get("approved") is not True
+            or task.get("requires_approval") is not True
+            or task.get("required_scope") != "deploy:execute"
+            or not task.get("claimed_at")
+        ):
+            raise RuntimeError("Maintenance task is not in the approved running state")
+        release = payload["release"]
+        stage, archive_sha256 = stage_release(release)
+        installer = stage / ALLOWED_DEPLOY_SCRIPT
+        # The installer independently verifies the running approved task,
+        # exact payload and SHA before making changes. No SHA prompt or shell
+        # command from the requester is accepted.
+        result = subprocess.run(
+            ["bash", str(installer), str(stage), "--approved-task-id", task_id],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=MAX_SECONDS, check=False,
+            env={
+                "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
+                "LANG": "C.UTF-8", "CONEALE_APPROVED_TASK_ID": task_id,
+                "CONEALE_APPROVED_RELEASE": release,
+                "CONEALE_APPROVED_ARCHIVE_SHA256": archive_sha256,
+                "CONEALE_APPROVED_ARCHIVE_PATH": str(stage / "release.tar"),
+            },
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Constrained installer exited with status {result.returncode}")
+        health = run_checked(["curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://127.0.0.1:8000/health"], timeout=8)
+        if not health or "ok" not in health.lower():
+            raise RuntimeError("Personal AI API post-deployment health probe failed")
+        verification = f"Release {release} installed; API health passed; rollback backup created by installer."
+        if not get_store().finish_task(task_id, {"returncode": 0, "verification": verification}):
+            raise RuntimeError("Could not record deployment completion")
+        audit(task, "maintenance_executor_completed", "completed", {
+            "release": release, "source_archive_sha256": archive_sha256,
+        })
+        LOG.info(json.dumps({"event": "maintenance_completed", "task_id": task_id, "release": release}))
+    except Exception as exc:
+        message = str(exc)
+        # Errors emitted by subprocesses are intentionally reduced to a
+        # bounded type and message; never log captured stdout/stderr.
+        safe_error = f"{type(exc).__name__}: {message[:240]}"
+        get_store().finish_task(task_id, {"returncode": 1}, error=safe_error)
+        audit(task, "maintenance_executor_failed", "failed", {
+            "release": str((task.get("payload") or {}).get("release", ""))[:40],
+            "error_type": type(exc).__name__,
+        })
+        LOG.error(json.dumps({"event": "maintenance_failed", "task_id": task_id, "error_type": type(exc).__name__}))
+    finally:
+        # Each stage path is created under the root-owned dedicated directory.
+        for path in STAGE_ROOT.glob("release-*"):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    loaded_mtime = SCRIPT_PATH.stat().st_mtime_ns
+    store = get_store()
+    for interrupted in store.fail_interrupted_maintenance():
+        audit(interrupted, "maintenance_executor_interrupted", "failed", {"replayed": False})
+        LOG.error(json.dumps({"event": "maintenance_interrupted_no_replay", "task_id": interrupted["task_id"]}))
+    while True:
+        for expired in store.expire_approved_maintenance():
+            audit(expired, "maintenance_executor_expired", "expired", {"executed": False})
+            LOG.info(json.dumps({"event": "maintenance_expired_before_claim", "task_id": expired["task_id"]}))
+        task = store.claim_approved_maintenance()
+        if task is None:
+            time.sleep(POLL_SECONDS)
+            continue
+        audit(task, "maintenance_executor_claimed", "running", {
+            "release": str((task.get("payload") or {}).get("release", ""))[:40],
+        })
+        execute(task)
+        # A deployment may replace this script while this process is running.
+        # Re-exec only after recording the task outcome, so the upgraded worker
+        # takes effect without stopping itself mid-transaction.
+        if SCRIPT_PATH.stat().st_mtime_ns != loaded_mtime:
+            os.execv(sys.executable, [sys.executable, str(SCRIPT_PATH)])
+
+
+if __name__ == "__main__":
+    main()

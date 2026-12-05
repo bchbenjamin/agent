@@ -369,7 +369,7 @@ function approvalLogin(ctx, selected, error='', status=200) {
   const body=loginBody('approval-manager',error)
     .replace('/pi/auth/interaction/approval-manager/login','/pi/auth/approvals/login')
     .replace('</form>',hidden+'</form>');
-  return ownerPage(ctx,{title:'Task approvals',subtitle:'Verify your identity to review external tasks. Signing in does not approve a task. After sign-in, review the command and confirm your decision.',body,status});
+  return ownerPage(ctx,{title:'Task approvals',subtitle:'Current owner decisions are made with Approve or Reject on the original Telegram message. No browser step or authenticator code is required.',body,status});
 }
 router.get('/auth/approvals',async ctx=>{
   const selected=selection(ctx.query);
@@ -380,10 +380,10 @@ router.get('/auth/approvals',async ctx=>{
   if(selected) tasks=tasks.filter(t=>t.task_id===selected.task);
   const cards=tasks.map(t=>{
     const id=escapeHtml(t.task_id), payload=escapeHtml(JSON.stringify(t.payload,null,2));
-    const hidden='<input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="task" value="'+id+'"><input type="hidden" name="digest" value="'+taskDigest(t)+'">';
     const critical=t.approval_level!=='routine';
-    const form=(intent,label,style)=>'<form method="post" action="/pi/auth/approvals/resolve">'+hidden+'<input type="hidden" name="intent" value="'+intent+'"><button type="submit" class="'+style+'">'+label+'</button></form>';
-    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><p>Reason: '+escapeHtml(String(t.approval_reason||'Not supplied'))+'</p><p>Risk: '+(critical?'High — may change system or application state.':'Moderate — bounded operation.')+'</p><p>Expected consequences: '+escapeHtml(String(t.approval_consequences||'Review the exact operation and payload.'))+'</p><pre class="approval-payload">'+payload+'</pre><p><strong>Awaiting your decision — not approved yet.</strong> Expires: '+escapeHtml(String(t.approval_expires_at||''))+'</p><p>'+ (t.operation==='owner_maintenance'?'Approval currently records owner action required; the constrained deployment executor is not yet installed.':'Approval permits this exact task to execute.')+'</p><div class="actions">'+form('approve','Approve this task','primary')+form('deny','Deny this task','secondary')+'</div></section>';
+    const deploy=t.operation==='owner_maintenance';
+    const action=deploy?'Telegram approval authorizes only this exact reviewed release; the constrained executor verifies the source, backs up current files and checks service health.':'Approval permits this exact task to execute.';
+    return '<section class="panel"><h2>'+id+'</h2><p>Requester: '+escapeHtml(String(t.client_id))+'</p><p>Node: '+escapeHtml(String(t.target_node))+'</p><p>Operation: '+escapeHtml(String(t.operation))+'</p><p>Created: '+escapeHtml(String(t.created_at))+'</p><p>Reason: '+escapeHtml(String(t.approval_reason||'Not supplied'))+'</p><p>Risk: '+(critical?'High — may change system or application state.':'Moderate — bounded operation.')+'</p><p>Expected consequences: '+escapeHtml(String(t.approval_consequences||'Review the exact operation and payload.'))+'</p><pre class="approval-payload">'+payload+'</pre><p><strong>Awaiting your decision — not approved yet.</strong> Expires: '+escapeHtml(String(t.approval_expires_at||''))+'</p><p>'+action+'</p><p>Use the Approve or Reject buttons on the original Telegram message. This page is read-only.</p></section>';
   }).join('');
   ownerPage(ctx,{title:'Pending task approvals',subtitle:'Owner controls — decisions are task-specific.',body:(selected?'<p>Requested action: '+escapeHtml(selected.intent)+'</p>':'')+(cards||'<p>No matching pending tasks. It may already have been resolved.</p>')+'<p><a href="/pi/auth/approvals">All pending tasks</a></p><form method="post" action="/pi/auth/approvals/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button type="submit" class="secondary">Sign out of owner approvals</button></form>'});
 });
@@ -398,25 +398,7 @@ router.post('/auth/approvals/login',async ctx=>{
   ctx.cookies.set(APPROVAL_COOKIE,String(Date.now()+APPROVAL_SESSION_MS),{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:APPROVAL_SESSION_MS});
   ctx.redirect(selected?approvalPath(selected.task,selected.intent):'/pi/auth/approvals');ctx.status=303;
 });
-router.post('/auth/approvals/resolve',async ctx=>{
-  const selected=selection(ctx.request.body);
-  if(!approvalBridge)return approvalFailure(ctx,'unavailable',selected,503);
-  if(!sameOrigin(ctx))return approvalFailure(ctx,'origin',selected);
-  if(!approvalActive(ctx))return approvalFailure(ctx,'session',selected);
-  if(!ownerCsrfMatches(ctx,ctx.request.body?.csrf))return approvalFailure(ctx,'csrf',selected);
-  if(!selected)return approvalFailure(ctx,'invalid',selected,400);
-  let task;
-  try {task=(await approvalBridge.pending()).find(t=>t.task_id===selected.task);}catch{return approvalFailure(ctx,'unavailable',selected,503);}
-  if(!task||taskDigest(task)!==ctx.request.body?.digest)return approvalFailure(ctx,'unresolved',selected,409);
-  let result;
-  try{result=await approvalBridge.resolve(selected.task,selected.intent,ctx.request.body?.digest);}catch{return approvalFailure(ctx,'unresolved',selected,409);}
-  const confirmed=result?.task_id===selected.task && (selected.intent==='approve'
-    ? result.approved===true && ['queued','running','completed','failed','owner_action_required'].includes(result.status)
-    : result.status==='cancelled');
-  if(!confirmed)return approvalFailure(ctx,'unresolved',selected,409);
-  console.log(JSON.stringify({event:'owner_approval_recorded',task:selected.task,intent:selected.intent,status:result.status,request_id:requestId(ctx)}));
-  ownerPage(ctx,{title:'Decision recorded',subtitle:selected.intent==='approve'?'Approval recorded by the control plane. Execution is separate.':'Rejection recorded by the control plane.',body:'<p>Task: '+escapeHtml(selected.task)+'</p><p>Status: '+escapeHtml(String(result.status))+'</p>'+(result.approval_message?'<p>'+escapeHtml(result.approval_message)+'</p>':'')+(result.operation==='owner_maintenance'&&result.payload?.release?'<p>Reviewed release: <code>'+escapeHtml(result.payload.release)+'</code></p>':'')+'<p><a href="/pi/auth/approvals">Return to approvals</a></p>'});
-});
+router.post('/auth/approvals/resolve',async ctx=>approvalFailure(ctx,'telegram_required',selection(ctx.request.body),410));
 
 router.post('/auth/approvals/logout',ctx=>{
   if(!sameOrigin(ctx)||!approvalActive(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf))return approvalFailure(ctx,'session',null);
@@ -457,7 +439,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v6',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady() }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v7',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady() }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());

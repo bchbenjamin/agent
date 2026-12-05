@@ -230,18 +230,33 @@ reported completion without a separate health probe.
 
 The owner-local installer preserves the existing Telegram bot credential and
 disables the optional second-bot path. It deploys the authorization service
-and then patches only the exact verified upstream adapter
+and patches only the exact verified upstream adapter
 (caafe5389ae585ef77387a962aee05b1bcf17029, pinned adapter SHA256).
-It backs up the native files and restores them if the new polling transport
-does not become healthy. An upstream adapter update requires a new reviewed
-patch. The owner service sends direct buttons only after successful relay
-polling; if unavailable, existing link-based review remains available.
-No public ingress port or new bot credential is opened. Direct buttons cover
-all valid pending approvals; the authenticated portal is a recovery path and
-does not require fresh TOTP for each decision.
+It backs up the native files and restores them if the polling transport does
+not become healthy. An upstream adapter update requires a new reviewed patch.
+The Telegram message is the only approval interface; the former browser form
+is read-only and its POST decision route returns HTTP 410. No public ingress
+port or new bot credential is opened.
 
-Acceptance: API, MCP and OAuth healthy, owner-controls-v6 health reports
-same_bot_relay=true and same_bot_polling=true, native gateway active, normal
-conversation and real owner approve/reject callback verified. Automated tests
-prove simulated callbacks only; a real Telegram button press remains necessary
-to finish live deployment acceptance.
+### Constrained approved deployment executor (v7)
+
+The `coneale-maintenance-executor.service` runs one root-owned, fixed executor
+on the Oracle control plane. It accepts only a queued, approved,
+`owner_maintenance` task targeting `oracle`, with scope `deploy:execute` and
+the exact `deploy_hermes_control_plane` action plus full commit SHA. It fetches
+only a release reachable from canonical `main`, verifies the Git object and
+source archive digest, then invokes the fixed rollback-capable installer.
+The installer independently rechecks the exact running approval against the
+production SQLite row before changing files. It does not accept shell text,
+arbitrary paths, package commands, or a requester-supplied installer.
+
+The installer backs up every changed runtime file, retains databases and
+credentials, health-checks API/MCP/OAuth, and restores the previous files and
+service state on a failed install. The executor records claim, completion,
+failure, interruption, and expiry in the existing hash-chained audit log. A
+deployment interrupted after claim is marked failed and is never replayed.
+Approved work not claimed within 15 minutes expires. A Telegram decision is
+the only additional authorization; it requires no TOTP, browser login, SHA
+re-entry, or second confirmation.
+
+Legacy rows in `owner_action_required` are not eligible for execution.

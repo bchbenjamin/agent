@@ -77,7 +77,7 @@ def _required_scope(operation: str, requested: str | None) -> str:
 
 def _approval_metadata(task: dict) -> dict:
     """Present an owner action without asserting that a notification was delivered."""
-    if task.get("status") == APPROVED_STATUS and task.get("operation") == OPERATION:
+    if task.get("status") == "owner_action_required" and task.get("operation") == OPERATION:
         return {**task, "owner_action_required": True, "approval_message": owner_message(task)}
     if task.get("status") != "approval_required":
         return task
@@ -90,13 +90,11 @@ def _approval_metadata(task: dict) -> dict:
         task["approval_expires_at"] = (created + APPROVAL_TTL).astimezone(timezone.utc).isoformat()
     except (KeyError, TypeError, ValueError):
         task["approval_expires_at"] = None
-    origin = os.environ.get("PAI_OWNER_APPROVAL_URL", "").rstrip("/")
-    task["owner_action_required"] = True
-    if origin:
-        task["owner_approval_url"] = f"{origin}?task={task['task_id']}&intent=approve"
-        task["approval_message"] = "Owner approval required. Open the owner portal to review this task; Telegram delivery is independent."
-    else:
-        task["approval_message"] = "Owner approval required. The approval portal is not configured; contact the owner administrator."
+    task["owner_action_required"] = False
+    task["approval_message"] = (
+        "Owner approval required. The existing Telegram bot sends one review message "
+        "with Approve and Reject buttons. No authenticator code or browser step is required."
+    )
     return task
 
 
@@ -258,6 +256,8 @@ def approve_task(
         raise HTTPException(404, "Task not found")
     if not task["requires_approval"] or task["status"] != "approval_required":
         raise HTTPException(409, "Task is not awaiting approval")
+    if client["client_type"] != "admin" or not client["client_id"].startswith("owner-approval-bridge-"):
+        raise HTTPException(403, "Owner decisions must come from the verified Telegram approval bridge")
     cutoff = (datetime.now(timezone.utc) - APPROVAL_TTL).isoformat()
     if not get_store().approve_task(task_id, expires_after=cutoff):
         current = get_store().get_task(task_id)

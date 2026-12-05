@@ -9,7 +9,7 @@ import { approvalExpiry, taskDigest, validTask } from './approval-bridge.js';
 
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const escaped=value=>JSON.stringify(value).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
-const terminal=new Set(['completed','failed','cancelled','expired','rejected','owner_action_required']);
+const terminal=new Set(['completed','failed','cancelled','expired','rejected']);
 const approvalText=(task,status='pending')=>{
   const date=new Date(approvalExpiry(task)*1000);
   if(!Number.isFinite(date.getTime()))throw new Error('Invalid approval expiry');
@@ -26,7 +26,6 @@ const approvalText=(task,status='pending')=>{
     'Status: Awaiting approval',
   ].join('\n');
   if(status==='executing')return ['🧠 Coneale — Operation Approved','Operation: '+escaped(task.operation),'Status: Executing','Approved by: Owner'].join('\n');
-  if(status==='owner_action_required')return ['🧠 Coneale — Operation Approved','Operation: '+escaped(task.operation),'Status: Approved; owner-local deployment action required','Approved by: Owner'].join('\n');
   if(status==='completed')return ['🧠 Coneale — Operation Completed','Operation: '+escaped(task.operation),'Status: Successful','Verification: '+escaped(typeof task.verification==='string'&&task.verification.length<=300?task.verification:(task.exit_code===0?'Worker reported completion (exit code 0); no separate health probe was supplied.':'Worker reported completion; no separate health probe was supplied.'))].join('\n');
   if(status==='rejected')return ['🧠 Coneale — Operation Rejected','Operation: '+escaped(task.operation),'Status: Rejected by Owner','The operation was not executed.'].join('\n');
   if(status==='expired')return ['🧠 Coneale — Approval Expired','Operation: '+escaped(task.operation),'Status: Expired','The operation was not approved and was not executed.'].join('\n');
@@ -228,13 +227,11 @@ export class SameBotRelay {
       const intent=parsed.intent==='a'?'approve':'deny';
       const result=await this.bridge.resolve(task.task_id,intent,taskDigest(task));
       const confirmed=result?.task_id===task.task_id&&(intent==='approve'
-        ?result.approved===true&&['queued','running','completed','failed','owner_action_required'].includes(result.status)
+        ?result.approved===true&&['queued','running','completed','failed'].includes(result.status)
         :result.status==='cancelled');
       if(!confirmed)throw new Error('Decision not confirmed');
       if(intent==='deny'){
         await this.edit(task,record,'rejected');
-      }else if(result.status==='owner_action_required'){
-        await this.edit(task,record,'owner_action_required');
       }else{
         record.status=terminal.has(result.status)?result.status==='completed'?'completed':result.status:'executing';
         record.version=2;await this.persist();
@@ -257,7 +254,7 @@ export class SameBotRelay {
   }
   async advanceOutcomes(){
     for(const [id,record] of this.sent){
-      if(!['pending','deciding','executing','completed','failed','cancelled','expired','owner_action_required'].includes(record.status)||!record.messageId)continue;
+      if(!['pending','deciding','executing','completed','failed','cancelled','expired'].includes(record.status)||!record.messageId)continue;
       let status;try{status=await this.bridge.status(id);}catch{continue;}
       if(status.status==='approval_required'){
         if(record.status==='deciding'){record.status='pending';await this.persist();}
@@ -275,8 +272,6 @@ export class SameBotRelay {
       }else if(status.status==='expired'||status.status==='cancelled'){
         const resultStatus=status.status==='expired'?'expired':'rejected';
         const task={task_id:id,operation:status.operation};if(record.displayedStatus!==resultStatus)await this.edit(task,record,resultStatus).catch(()=>{});
-      }else if(status.status==='owner_action_required'&&record.displayedStatus!=='owner_action_required'){
-        await this.edit({task_id:id,operation:status.operation},record,'owner_action_required').catch(()=>{});
       }
     }
   }

@@ -1,13 +1,12 @@
 from fastapi.testclient import TestClient
 import pytest
 
-def test_owner_maintenance_is_review_not_worker_execution(tmp_path,monkeypatch):
+def test_owner_maintenance_requires_telegram_bridge_and_runs_exact_approved_release(tmp_path,monkeypatch):
     from control_plane.storage import get_store
     from personal_ai_api.auth import middleware
     from personal_ai_api.server.app import app
     monkeypatch.setenv("PAI_DB_PATH",str(tmp_path/"owner-maintenance.sqlite3"))
     monkeypatch.setenv("PAI_BOOTSTRAP_TOKEN","fixture-admin")
-    monkeypatch.setenv("PAI_OWNER_APPROVAL_URL","https://example.test/pi/auth/approvals")
     store=get_store()
     monkeypatch.setattr(middleware.token_manager,"store",store)
     token=store.issue_token("fixture-deployer","external-brain","owner",{"deploy:execute"})
@@ -22,20 +21,52 @@ def test_owner_maintenance_is_review_not_worker_execution(tmp_path,monkeypatch):
         r=c.post("/v1/tasks",headers=hdr,json=request)
         assert r.status_code==202,r.text
         task=r.json(); tid=task["task_id"]
-        assert task["status"]=="approval_required" and tid in task["owner_approval_url"]
+        assert task["status"]=="approval_required" and "owner_approval_url" not in task
+        assert "Telegram" in task["approval_message"] and "No authenticator" in task["approval_message"]
         assert task["approval_reason"] and task["approval_consequences"] and task["approval_expires_at"]
         assert c.post(f"/v1/tasks/{tid}/approve",headers=hdr).status_code==403
         approval_client=store.issue_token("owner-approval-bridge-test","admin","owner",{"tasks:approve"})
         approval={"Authorization":"Bearer "+approval_client}
         assert c.get(f"/v1/tasks/{tid}/approval-status",headers=hdr).status_code==403
         assert c.get(f"/v1/tasks/{tid}/approval-status",headers=approval).json()["status"]=="approval_required"
-        assert c.post(f"/v1/tasks/{tid}/approve",headers=admin).json()["status"]=="owner_action_required"
+        assert c.post(f"/v1/tasks/{tid}/approve",headers=admin).status_code==403
+        assert c.post(f"/v1/tasks/{tid}/approve",headers=approval).json()["status"]=="queued"
         assert c.get(f"/v1/tasks/{tid}/approval-status",headers=approval).json()["approved"] is True
         assert store.claim_next_task("oracle") is None
         assert store.claim_next_task("pi5") is None
-        assert c.get(f"/v1/tasks/{tid}",headers=hdr).json()["owner_action_required"]
-        assert c.post(f"/v1/tasks/{tid}/cancel",headers=admin).json()["status"]=="cancelled"
+        assert c.get(f"/v1/tasks/{tid}",headers=hdr).json()["status"]=="queued"
+        claimed=store.claim_approved_maintenance()
+        assert claimed["task_id"]==tid and claimed["status"]=="running"
+        assert store.claim_approved_maintenance() is None
+        assert store.finish_task(tid,{"returncode":0,"verification":"health passed"})
+        assert c.get(f"/v1/tasks/{tid}",headers=hdr).json()["status"]=="completed"
+        assert c.post(f"/v1/tasks/{tid}/cancel",headers=admin).status_code==409
         assert store.verify_audit_chain()
+
+
+def test_interrupted_maintenance_is_failed_and_not_replayed(tmp_path):
+    from control_plane.storage import SQLiteStore
+    store=SQLiteStore(str(tmp_path/"interrupted.sqlite3"))
+    payload={"action":"deploy_hermes_control_plane","release":"a"*40}
+    task={"task_id":"task_"+"1"*24,"target_node":"oracle","operation":"owner_maintenance","payload":payload,"required_scope":"deploy:execute","client_id":"test-owner","user_identity":"owner","requires_approval":True,"approved":True}
+    store.create_task(task)
+    with store.connect() as db:
+        db.execute("UPDATE tasks SET status='running',approved=1,claimed_at='2026-12-05T00:00:00+00:00' WHERE task_id=?",(task["task_id"],))
+    assert len(store.fail_interrupted_maintenance())==1
+    assert store.get_task(task["task_id"])["status"]=="failed"
+    assert store.claim_approved_maintenance() is None
+
+
+def test_approved_deployment_expires_if_executor_does_not_claim_in_time(tmp_path):
+    from control_plane.storage import SQLiteStore
+    store=SQLiteStore(str(tmp_path/"expired.sqlite3"))
+    task={"task_id":"task_"+"2"*24,"target_node":"oracle","operation":"owner_maintenance","payload":{"action":"deploy_hermes_control_plane","release":"b"*40},"required_scope":"deploy:execute","client_id":"test-owner","user_identity":"owner","requires_approval":True,"approved":True}
+    store.create_task(task)
+    with store.connect() as db:
+        db.execute("UPDATE tasks SET status='queued',approved=1,updated_at='2020-01-01T00:00:00+00:00' WHERE task_id=?",(task["task_id"],))
+    assert len(store.expire_approved_maintenance())==1
+    assert store.get_task(task["task_id"])["status"]=="expired"
+    assert store.claim_approved_maintenance() is None
 
 def test_mcp_only_forwards_bounded_maintenance(monkeypatch):
     from pai_mcp import server as m

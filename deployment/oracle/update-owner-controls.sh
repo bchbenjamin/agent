@@ -10,16 +10,43 @@ stage=$(realpath -- "${1:?Supply the extracted reviewed release directory}")
 [[ -d "$stage" && -f "$stage/RELEASE" ]] || { echo 'Missing release manifest.' >&2; exit 1; }
 release=$(cat "$stage/RELEASE")
 [[ "$release" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid release identifier.' >&2; exit 1; }
-[[ -t 0 ]] || { echo 'Interactive owner session required.' >&2; exit 1; }
-echo "Oracle owner-controls bootstrap: $release"
-echo 'Updates API, MCP and OAuth source only; preserves the existing databases, credentials and service units.'
-read -r -p 'Type the full reviewed release SHA to authorize installation: ' confirmation
-[[ "$confirmation" == "$release" ]] || { echo 'Not authorized.' >&2; exit 1; }
+approved_task_id=""
+if [[ "${2:-}" == "--approved-task-id" ]]; then
+ approved_task_id=${3:-}
+ [[ $# == 3 && "$approved_task_id" =~ ^task_[a-f0-9]{24}$ ]] || { echo 'Invalid approved-task invocation.' >&2; exit 1; }
+ [[ "$approved_task_id" == "${CONEALE_APPROVED_TASK_ID:-}" && "$release" == "${CONEALE_APPROVED_RELEASE:-}" ]] || { echo 'Task or release does not match executor authorization.' >&2; exit 1; }
+ [[ "${CONEALE_APPROVED_ARCHIVE_SHA256:-}" =~ ^[0-9a-f]{64}$ && -f "${CONEALE_APPROVED_ARCHIVE_PATH:-}" && ! -L "$CONEALE_APPROVED_ARCHIVE_PATH" ]] || { echo 'Approved source archive integrity metadata is missing.' >&2; exit 1; }
+ [[ -f "$stage/SOURCE_ARCHIVE_SHA256" && "$(cat "$stage/SOURCE_ARCHIVE_SHA256")" == "$CONEALE_APPROVED_ARCHIVE_SHA256" ]] || { echo 'Approved source archive manifest mismatch.' >&2; exit 1; }
+ archive_actual=$(sha256sum -- "$CONEALE_APPROVED_ARCHIVE_PATH" | cut -d' ' -f1)
+ [[ "$archive_actual" == "$CONEALE_APPROVED_ARCHIVE_SHA256" ]] || { echo 'Approved source archive checksum mismatch.' >&2; exit 1; }
+ python3 - "$stage/RELEASE" "$approved_task_id" "$release" <<'PY'
+import json,pathlib,sqlite3,sys
+env=pathlib.Path('/etc/personal-ai/api.env').read_text().splitlines()
+values=[line.partition('=')[2].strip().strip('"\'') for line in env if line.startswith('PAI_DB_PATH=')]
+if len(values)!=1 or not values[0].startswith('/'):
+    raise SystemExit('Could not identify the production control-plane database')
+db=sqlite3.connect('file:'+values[0]+'?mode=ro',uri=True,timeout=5)
+db.row_factory=sqlite3.Row
+row=db.execute('SELECT task_id,target_node,operation,payload_json,required_scope,client_id,status,approved,requires_approval,claimed_at FROM tasks WHERE task_id=?',(sys.argv[2],)).fetchone()
+expected={'action':'deploy_hermes_control_plane','release':sys.argv[3]}
+if not row or row['target_node']!='oracle' or row['operation']!='owner_maintenance' or json.loads(row['payload_json'])!=expected or row['required_scope']!='deploy:execute' or row['status']!='running' or row['approved']!=1 or row['requires_approval']!=1 or not row['claimed_at'] or row['client_id'].startswith('owner-approval-bridge-'):
+    raise SystemExit('Exact Telegram-approved deployment authorization is not current')
+PY
+ echo "Installing exact Telegram-approved control-plane release $release."
+else
+ [[ -z "${2:-}" ]] || { echo 'Unexpected installer arguments.' >&2; exit 1; }
+ [[ -t 0 ]] || { echo 'Interactive owner session required for manual bootstrap.' >&2; exit 1; }
+ echo "Oracle owner-controls bootstrap: $release"
+ echo 'Updates API, MCP and OAuth source only; preserves the existing databases, credentials and service units.'
+ read -r -p 'Type the full reviewed release SHA to authorize installation: ' confirmation
+ [[ "$confirmation" == "$release" ]] || { echo 'Not authorized.' >&2; exit 1; }
+fi
 
 api=/opt/personal-ai
 auth=/opt/hermes-auth
 authenv=/etc/hermes-auth/hermes-auth.env
 apienv=/etc/personal-ai/api.env
+maintenanceenv=/etc/personal-ai/maintenance-executor.env
 approvalfile=/etc/hermes-auth/approval-api-token
 botfile=/etc/hermes-auth/approval-telegram-token
 node=/opt/node-v24.22.3-linux-x64/bin/node
@@ -44,6 +71,9 @@ api_files=(
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
 )
+executor_file=deployment/oracle/maintenance-executor.py
+executor_unit=deployment/oracle/coneale-maintenance-executor.service
+[[ -f "$stage/$executor_file" && ! -L "$stage/$executor_file" && -f "$stage/$executor_unit" && ! -L "$stage/$executor_unit" ]] || { echo 'Reviewed release must include the constrained maintenance executor and unit.' >&2; exit 1; }
 auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
@@ -92,38 +122,34 @@ except Exception:
     raise SystemExit(1)
 PY
   ) || bot_token=''
+ if [[ ! "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ && -n "$approved_task_id" ]]; then
+  echo 'Existing protected Telegram bot credential is required for an approved deployment.' >&2; exit 1
+ fi
  if [[ ! "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
   read -r -s -p 'Existing Hermes Telegram bot token (hidden): ' bot_token
   printf '\n'
  fi
  [[ "$bot_token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo 'Invalid token format.' >&2; exit 1; }
 fi
-read -r -p 'Your verified private Telegram chat ID (positive numeric ID): ' chat
+chat=$(python3 - "$authenv" <<'PY'
+import pathlib,sys
+values=[line.partition('=')[2].strip().strip('"\'') for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.startswith('PAI_APPROVAL_TELEGRAM_OWNER_CHAT=')]
+if len(values)==1: print(values[0])
+PY
+)
+if [[ ! "$chat" =~ ^[1-9][0-9]{0,19}$ ]]; then
+ [[ -z "$approved_task_id" ]] || { echo 'Existing verified private Telegram chat configuration is required.' >&2; exit 1; }
+ read -r -p 'Your verified private Telegram chat ID (positive numeric ID): ' chat
+fi
 [[ "$chat" =~ ^[1-9][0-9]{0,19}$ ]] || { echo 'A private owner chat ID is required.' >&2; exit 1; }
+executor_was_active=0; executor_was_enabled=0
+fw_permanent_added=0; fw_runtime_added=0; fw_zone=""; fw_rule='rule family="ipv4" source address="100.86.220.83/32" port port="18083" protocol="tcp" accept'
+systemctl is-active --quiet coneale-maintenance-executor.service && executor_was_active=1 || true
+systemctl is-enabled --quiet coneale-maintenance-executor.service && executor_was_enabled=1 || true
 backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
 chmod 700 "$backup"
-# tailscale0 has no explicit firewalld zone on current Oracle Linux hosts, so
-# packets fall through the default public zone. Permit only the GCP Tailscale
-# peer to reach the public-issuer upstream port. Introspection (18084) remains
-# private to the Oracle resource server and is deliberately not opened here.
-firewall-cmd --state >/dev/null
-fw_zone=$(firewall-cmd --get-zone-of-interface=tailscale0 2>/dev/null || true)
-if [[ ! "$fw_zone" =~ ^[A-Za-z0-9_-]+$ ]]; then fw_zone=$(firewall-cmd --get-default-zone); fi
-[[ "$fw_zone" =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'Could not determine the active firewalld zone for Tailscale.' >&2; exit 1; }
-fw_rule='rule family="ipv4" source address="100.86.220.83/32" port port="18083" protocol="tcp" accept'
-firewall-cmd --list-all-zones > "$backup/firewall-before.txt"
-chmod 0600 "$backup/firewall-before.txt"
-if [[ -f "/etc/firewalld/zones/$fw_zone.xml" ]]; then
- cp -a "/etc/firewalld/zones/$fw_zone.xml" "$backup/firewalld-zone-before.xml"
-fi
-if ! firewall-cmd --permanent --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; then
- firewall-cmd --permanent --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
-fi
-if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; then
- firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
-fi
-echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
-paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /var/lib/hermes-auth/same-bot-approvals.json)
+paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /var/lib/hermes-auth/same-bot-approvals.json /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
+paths+=("$maintenanceenv")
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done
 for p in "${paths[@]}"; do
@@ -165,20 +191,6 @@ except Exception:
     raise SystemExit("OAuth health response has wrong status or revision")
 PY
 }
-probe_portal() {
- local kind="$1" status
- local args=()
- if [[ "$kind" == private ]]; then
-  args=(--noproxy '*' -H 'Host: relay-gcp.bchbenjamin.in' -H 'X-Forwarded-Host: relay-gcp.bchbenjamin.in' -H 'X-Forwarded-Proto: https' http://100.124.153.66:18083/pi/auth/approvals)
- else
-  args=(https://relay-gcp.bchbenjamin.in/pi/auth/approvals)
- fi
- status=$(curl -q -sS --max-time 8 -o "$probe_dir/portal-$kind.html" -w '%{http_code}' "${args[@]}") || { echo "$kind approval portal connection failed" >&2; return 1; }
- [[ "$status" == 200 ]] || { echo "$kind approval portal: HTTP $status" >&2; return 1; }
- if ! grep -Fq 'Task approvals' "$probe_dir/portal-$kind.html" || ! grep -Fq 'Verify your identity' "$probe_dir/portal-$kind.html"; then
-  echo "$kind approval portal: HTTP 200 but owner login page not recognized" >&2; return 1
- fi
-}
 wait_api() {
  for _ in $(seq 1 30); do
   if curl -q --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1 && systemctl is-active --quiet personal-ai-api; then return 0; fi
@@ -190,6 +202,8 @@ wait_api() {
 rollback() {
   trap - ERR INT TERM
   set +e
+  if [[ "$fw_permanent_added" == 1 && -n "$fw_zone" ]]; then firewall-cmd --permanent --zone="$fw_zone" --remove-rich-rule="$fw_rule" >/dev/null 2>&1 || true; fi
+  if [[ "$fw_runtime_added" == 1 && -n "$fw_zone" ]]; then firewall-cmd --zone="$fw_zone" --remove-rich-rule="$fw_rule" >/dev/null 2>&1 || true; fi
   echo "Installation failed in phase $phase; restoring files from $backup" >&2
   for p in "${paths[@]}"; do
    if [[ -f "$backup$p" ]]; then cp -a "$backup$p" "$p"; else rm -f -- "$p"; fi
@@ -198,6 +212,10 @@ rollback() {
    runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli revoke-client --client-id "$client" >/dev/null
   fi
   local restore_ok=1
+  systemctl disable --now coneale-maintenance-executor.service >/dev/null 2>&1 || true
+  systemctl daemon-reload || restore_ok=0
+  if [[ "$executor_was_enabled" == 1 ]]; then systemctl enable coneale-maintenance-executor.service || restore_ok=0; fi
+  if [[ "$executor_was_active" == 1 && -z "$approved_task_id" ]]; then systemctl restart coneale-maintenance-executor.service || restore_ok=0; fi
   for unit in personal-ai-api personal-ai-mcp hermes-auth; do
     systemctl reset-failed "$unit.service" || restore_ok=0
   done
@@ -221,6 +239,30 @@ rollback() {
   exit 1
 }
 trap rollback ERR INT TERM
+
+# tailscale0 has no explicit firewalld zone on current Oracle Linux hosts, so
+# packets fall through the default public zone. Permit only the GCP Tailscale
+# peer to reach the issuer upstream; introspection remains private.
+firewall-cmd --state >/dev/null
+fw_zone=$(firewall-cmd --get-zone-of-interface=tailscale0 2>/dev/null || true)
+if [[ ! "$fw_zone" =~ ^[A-Za-z0-9_-]+$ ]]; then fw_zone=$(firewall-cmd --get-default-zone); fi
+[[ "$fw_zone" =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'Could not determine the active firewalld zone for Tailscale.' >&2; false; }
+firewall-cmd --list-all-zones > "$backup/firewall-before.txt"
+chmod 0600 "$backup/firewall-before.txt"
+if [[ -f "/etc/firewalld/zones/$fw_zone.xml" ]]; then cp -a "/etc/firewalld/zones/$fw_zone.xml" "$backup/firewalld-zone-before.xml"; fi
+if ! firewall-cmd --permanent --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; then
+ firewall-cmd --permanent --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
+ fw_permanent_added=1
+fi
+if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; then
+ firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
+ fw_runtime_added=1
+fi
+echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
+[[ "$db" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo 'Database path contains unsupported characters for the isolated executor environment.' >&2; false; }
+printf 'PAI_DB_PATH=%s\n' "$db" > "$backup/maintenance-executor.env.new"
+install -o root -g root -m 0600 "$backup/maintenance-executor.env.new" "$maintenanceenv"
+rm -f "$backup/maintenance-executor.env.new"
 if [[ ! -f "$botfile" ]]; then
  printf '%s\n' "$bot_token" > "$backup/new-bot-token"
  unset bot_token
@@ -276,6 +318,10 @@ fi
 for f in "${api_files[@]}"; do
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"
 done
+install -o root -g root -m 0750 "$stage/$executor_file" /usr/local/libexec/coneale-maintenance-executor.py
+install -o root -g root -m 0644 "$stage/$executor_unit" /etc/systemd/system/coneale-maintenance-executor.service
+systemctl daemon-reload
+systemctl enable coneale-maintenance-executor.service >/dev/null
 for f in "${auth_files[@]}"; do
  install -o root -g hermes-auth -m 0644 "$stage/deployment/gcp/hermes_auth/src/$f" "$auth/src/$f"
 done
@@ -306,7 +352,6 @@ update(sys.argv[1],{
  "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"",
  "PAI_SAME_BOT_APPROVALS":"1",
 })
-update(sys.argv[2],{"PAI_OWNER_APPROVAL_URL":"https://relay-gcp.bchbenjamin.in/pi/auth/approvals"})
 PY
 # Sequential production restarts; no build or test workload on Oracle.
 phase=api-restart
@@ -332,7 +377,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v6 && probe_portal private && probe_portal public; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v7; then
   healthy=1; break
  fi
  sleep 2
@@ -341,19 +386,17 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v6 || true
-  probe_portal private || true
-  probe_portal public || true
+  probe_auth_health owner-controls-v7 || true
   false
 fi
-trap - ERR INT TERM
-echo "Installed owner controls release $release. Backup: $backup"
-echo "API, MCP unauthorized rejection, OAuth revision and private/public approval portals verified."
-echo "Review pending tasks: https://relay-gcp.bchbenjamin.in/pi/auth/approvals"
-# Core web controls are installed, independent of native gateway integration.
-# The native transport helper has its own rollback and only changes Telegram polling.
-if bash "$stage/deployment/oracle/install-same-bot-transport.sh" "$stage" "$backup"; then
- echo 'Existing Hermes Telegram bot polling relay verified. Test a real owner button before declaring approvals complete.'
-else
- echo 'Native Telegram transport was not enabled. Existing web approval links remain available; inspect the native transport diagnostics.' >&2
+if ! systemctl is-active --quiet coneale-maintenance-executor.service; then
+ systemctl start coneale-maintenance-executor.service
 fi
+systemctl is-active --quiet coneale-maintenance-executor.service || { echo 'Maintenance executor is not active.' >&2; false; }
+systemctl is-enabled --quiet coneale-maintenance-executor.service || { echo 'Maintenance executor is not enabled.' >&2; false; }
+echo "Installed owner controls release $release. Backup: $backup"
+echo "API, MCP unauthorized rejection, OAuth revision and maintenance executor verified."
+# The existing polling client is adapted in place; no second bot poller is installed.
+bash "$stage/deployment/oracle/install-same-bot-transport.sh" "$stage" "$backup"
+echo 'Existing Hermes Telegram polling transport and single-click owner approvals installed.'
+trap - ERR INT TERM

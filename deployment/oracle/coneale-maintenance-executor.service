@@ -1,0 +1,31 @@
+[Unit]
+Description=Coneale owner-approved production maintenance executor
+After=network-online.target personal-ai-api.service
+Wants=network-online.target
+Requires=personal-ai-api.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+EnvironmentFile=/etc/personal-ai/maintenance-executor.env
+Environment=PYTHONPATH=/opt/personal-ai
+Environment=PAI_API_URL=http://127.0.0.1:8000
+ExecStart=/opt/personal-ai/.venv/bin/python /usr/local/libexec/coneale-maintenance-executor.py
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=15s
+MemoryMax=160M
+CPUQuota=30%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=/opt/personal-ai /opt/hermes-auth /usr/local/libexec /etc/personal-ai /etc/hermes-auth /etc/systemd/system /etc/firewalld/zones /var/lib/pai-api /var/lib/hermes-auth /var/lib/coneale-maintenance /var/backups /run/lock
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+RestrictSUIDSGID=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

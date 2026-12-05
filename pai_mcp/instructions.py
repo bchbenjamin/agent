@@ -41,8 +41,11 @@ Do not bypass a real denial or use SSH to evade routing or approval rules.
 Check the input shape after HTTP 400; do not assume connectivity or permission
 failure. Submit tasks once and poll get_task using the returned task ID. Do not repeat
 ambiguous or completed mutations; distinguish queued, approval_required,
-running, failed, completed, and owner_action_required (maintenance approved for local administrator, not executed). Explicit owner approval must occur outside
-this MCP when required. Present the returned owner_approval_url and exact pending task ID. Telegram delivery is independent; do not claim a notification was delivered unless verified. Never attempt to approve your own actions.
+running, failed, and completed. Sensitive operations use the verified owner Telegram
+approval bridge; do not present browser approval links, request TOTP for a task
+decision, or claim notification delivery without verifying it. Never approve your
+own actions. Production deployments execute only from a separately approved,
+fixed owner_maintenance request and reviewed release SHA.
 MANDATORY BROWSER CLEANUP — applies to every browser tool, Box, Pi, laptop,
 desktop automation and terminal-launched browsers, not just browser_action.
 Before opening a tab, record its session/target ID and reuse an existing

@@ -76,7 +76,14 @@ def test_api_node_task_approval_and_context_lifecycle(tmp_path, monkeypatch):
                 and pending.json()["tasks"][0]["task_id"] == task_id
             )
 
-            approved = client.post(f"/v1/tasks/{task_id}/approve", headers=admin)
+            assert client.post(f"/v1/tasks/{task_id}/approve", headers=admin).status_code == 403
+            approval_token = store.issue_token(
+                "owner-approval-bridge-fixture", "admin", "owner", {"tasks:approve"}
+            )
+            approved = client.post(
+                f"/v1/tasks/{task_id}/approve",
+                headers={"Authorization": f"Bearer {approval_token}"},
+            )
             assert approved.status_code == 200 and approved.json()["status"] == "queued"
 
             node_headers = {"Authorization": f"Bearer {node_token}"}
@@ -137,7 +144,8 @@ def test_api_node_task_approval_and_context_lifecycle(tmp_path, monkeypatch):
             ).json()
             assert stale["status"] == "approval_required"
             cancelled = client.post(
-                f"/v1/tasks/{stale['task_id']}/cancel", headers=admin
+                f"/v1/tasks/{stale['task_id']}/cancel",
+                headers={"Authorization": f"Bearer {approval_token}"},
             )
             assert cancelled.status_code == 200
             assert cancelled.json()["status"] == "cancelled"

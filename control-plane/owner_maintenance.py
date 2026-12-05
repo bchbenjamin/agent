@@ -1,10 +1,10 @@
-"""Bounded owner-local maintenance requests; never a worker execution route."""
+"""Owner-approved production maintenance request contract."""
 import re
 
 OPERATION = "owner_maintenance"
 TARGET = "oracle"
 ACTION = "deploy_hermes_control_plane"
-APPROVED_STATUS = "owner_action_required"
+APPROVED_STATUS = "queued"
 
 def validate_request(target, payload):
     if target != TARGET or not isinstance(payload, dict) or set(payload) != {"action", "release"}:
@@ -14,6 +14,6 @@ def validate_request(target, payload):
     return payload
 
 def owner_message(task):
-    return ("Owner approved maintenance review. Deploy the specified reviewed release using the "
-            "documented local administrator installer. No worker or external client can execute "
-            "this request. Approval is not proof of deployment.")
+    return ("Telegram approval authorizes only the exact reviewed Coneale control-plane release. "
+            "The constrained Oracle deployment executor verifies the task and release, backs up "
+            "current files, runs health checks, and rolls back on failure.")
