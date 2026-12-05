@@ -1,0 +1,13 @@
+[Unit]
+Description=Coneale approved production maintenance
+After=personal-ai-api.service personal-ai-mcp.service hermes-auth.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/personal-ai
+EnvironmentFile=/etc/personal-ai/api.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPATH=/opt/personal-ai
+ExecStart=/opt/personal-ai/.venv/bin/python /usr/local/lib/coneale/execute-approved-maintenance.py
+TimeoutStartSec=8min
+UMask=0077

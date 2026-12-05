@@ -92,7 +92,9 @@ def _approval_metadata(task: dict) -> dict:
         task["approval_expires_at"] = None
     origin = os.environ.get("PAI_OWNER_APPROVAL_URL", "").rstrip("/")
     task["owner_action_required"] = True
-    if origin:
+    if os.environ.get("PAI_TELEGRAM_APPROVALS") == "1":
+        task["approval_message"] = "Owner approval required. Review this task using the existing Coneale Telegram bot."
+    elif origin:
         task["owner_approval_url"] = f"{origin}?task={task['task_id']}&intent=approve"
         task["approval_message"] = "Owner approval required. Open the owner portal to review this task; Telegram delivery is independent."
     else:
@@ -245,12 +247,27 @@ def get_task(task_id: str, client: dict = Depends(get_current_client)):
     return _approval_metadata(task)
 
 
+@router.post("/tasks/{task_id}/approve-telegram")
+def approve_telegram_task(
+    task_id: str,
+    request: Request,
+    client: dict = Depends(require_scope("tasks:approve")),
+):
+    if client["client_type"] == "external-brain" or not client["client_id"].startswith("owner-approval-bridge-"):
+        raise HTTPException(403, "Approval relay identity required")
+    return _approve_task(task_id, request, client, from_telegram=True)
+
+
 @router.post("/tasks/{task_id}/approve")
 def approve_task(
     task_id: str,
     request: Request,
     client: dict = Depends(require_scope("tasks:approve")),
 ):
+    return _approve_task(task_id, request, client)
+
+
+def _approve_task(task_id: str, request: Request, client: dict, *, from_telegram=False):
     if client["client_type"] == "external-brain":
         raise HTTPException(403, "External-brain clients cannot approve tasks")
     task = get_store().get_task(task_id)
@@ -259,7 +276,12 @@ def approve_task(
     if not task["requires_approval"] or task["status"] != "approval_required":
         raise HTTPException(409, "Task is not awaiting approval")
     cutoff = (datetime.now(timezone.utc) - APPROVAL_TTL).isoformat()
-    if not get_store().approve_task(task_id, expires_after=cutoff):
+    maintenance = (
+        from_telegram and task["operation"] == OPERATION
+        and os.environ.get("PAI_MAINTENANCE_EXECUTOR") == "1"
+        and task["payload"].get("artifact_sha256")
+    )
+    if not get_store().approve_task(task_id, expires_after=cutoff, telegram_maintenance=bool(maintenance)):
         current = get_store().get_task(task_id)
         if current and current["status"] == "approval_required" and current["created_at"] <= cutoff:
             expired = get_store().expire_pending_approvals(cutoff)
@@ -278,7 +300,7 @@ def approve_task(
         "tasks:approve",
         task_id,
         "approved",
-        APPROVED_STATUS if task["operation"] == OPERATION else "queued",
+        "maintenance_queued" if maintenance else (APPROVED_STATUS if task["operation"] == OPERATION else "queued"),
         request.client.host if request.client else None,
     )
     return _approval_metadata(get_store().get_task(task_id))
@@ -316,7 +338,7 @@ def cancel_task(
     task = get_store().get_task(task_id)
     if not task:
         raise HTTPException(404, "Task not found")
-    if task["status"] not in {"approval_required", "queued", APPROVED_STATUS}:
+    if task["status"] not in {"approval_required", "queued", APPROVED_STATUS, "maintenance_queued"}:
         raise HTTPException(409, "Task has been claimed or is already terminal")
     if not get_store().cancel_task(task_id):
         raise HTTPException(409, "Task was claimed or changed before cancellation")

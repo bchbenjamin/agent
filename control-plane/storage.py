@@ -366,12 +366,13 @@ class SQLiteStore:
         d["trusted_execution"] = bool(d.get("trusted_execution", False))
         return d
 
-    def approve_task(self, task_id: str, expires_after: str | None = None) -> bool:
+    def approve_task(self, task_id: str, expires_after: str | None = None, *, telegram_maintenance=False) -> bool:
         with self.connect() as db:
             cur = db.execute(
-                "UPDATE tasks SET approved=1,status=CASE WHEN operation='owner_maintenance' THEN 'owner_action_required' ELSE 'queued' END,updated_at=? "
+                "UPDATE tasks SET approved=1,status=CASE WHEN operation='owner_maintenance' THEN ? ELSE 'queued' END,updated_at=? "
                 "WHERE task_id=? AND status='approval_required' AND (? IS NULL OR created_at>?)",
-                (utcnow(), task_id, expires_after, expires_after),
+                ("maintenance_queued" if telegram_maintenance else "owner_action_required",
+                 utcnow(), task_id, expires_after, expires_after),
             )
             return cur.rowcount > 0
 
@@ -386,7 +387,7 @@ class SQLiteStore:
         with self.connect() as db:
             cur = db.execute(
                 "UPDATE tasks SET status='cancelled',error='Cancelled by authorized owner before execution',updated_at=?,completed_at=? "
-                "WHERE task_id=? AND status IN ('approval_required','queued','owner_action_required')",
+                "WHERE task_id=? AND status IN ('approval_required','queued','owner_action_required','maintenance_queued')",
                 (now, now, task_id),
             )
             return cur.rowcount > 0

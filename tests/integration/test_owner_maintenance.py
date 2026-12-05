@@ -46,3 +46,39 @@ def test_mcp_only_forwards_bounded_maintenance(monkeypatch):
     with pytest.raises(ValueError): m.submit_task("pi5","owner_maintenance",payload)
     with pytest.raises(PermissionError): m.submit_task("oracle","exec",{"argv":["hostname"]})
     assert len(calls)==1
+
+
+def test_only_telegram_bridge_can_queue_pinned_production_deployment(tmp_path, monkeypatch):
+    from control_plane.storage import get_store
+    from personal_ai_api.auth import middleware
+    from personal_ai_api.server.app import app
+
+    monkeypatch.setenv("PAI_DB_PATH", str(tmp_path / "control-plane.sqlite3"))
+    monkeypatch.setenv("PAI_BOOTSTRAP_TOKEN", "fixture-admin")
+    monkeypatch.setenv("PAI_TELEGRAM_APPROVALS", "1")
+    monkeypatch.setenv("PAI_OWNER_APPROVAL_URL", "https://example.test/approvals")
+    monkeypatch.setenv("PAI_MAINTENANCE_EXECUTOR", "1")
+    store = get_store()
+    monkeypatch.setattr(middleware.token_manager, "store", store)
+    request_token = store.issue_token("deployer", "external-brain", "owner", {"deploy:execute"})
+    bridge_token = store.issue_token("owner-approval-bridge-test", "admin", "owner", {"tasks:approve"})
+    request = {"target_node": "oracle", "operation": "owner_maintenance", "payload": {
+        "action": "deploy_hermes_control_plane", "release": "a" * 40, "artifact_sha256": "b" * 64,
+    }}
+    with TestClient(app) as client:
+        request_headers = {"Authorization": "Bearer " + request_token}
+        bridge_headers = {"Authorization": "Bearer " + bridge_token}
+        task = client.post("/v1/tasks", headers=request_headers, json=request).json()
+        assert "owner_approval_url" not in task and "Telegram" in task["approval_message"]
+        path = f"/v1/tasks/{task['task_id']}/approve-telegram"
+        assert client.post(path, headers=request_headers).status_code == 403
+        assert client.post(path, headers={"Authorization": "Bearer fixture-admin"}).status_code == 403
+        assert client.post(path, headers=bridge_headers).json()["status"] == "maintenance_queued"
+        assert client.post(path, headers=bridge_headers).status_code == 409
+        assert store.claim_next_task("oracle") is None
+        assert store.claim_next_task("pi5") is None
+
+        second = client.post("/v1/tasks", headers=request_headers, json=request).json()
+        path = f"/v1/tasks/{second['task_id']}/approve"
+        assert client.post(path, headers=bridge_headers).json()["status"] == "owner_action_required"
+        assert store.verify_audit_chain()

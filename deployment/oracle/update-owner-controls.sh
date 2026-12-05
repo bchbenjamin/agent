@@ -17,6 +17,15 @@ read -r -p 'Type the full reviewed release SHA to authorize installation: ' conf
 [[ "$confirmation" == "$release" ]] || { echo 'Not authorized.' >&2; exit 1; }
 
 api=/opt/personal-ai
+maintenance_exec=/usr/local/lib/coneale/execute-approved-maintenance.py
+maintenance_stage=/usr/local/lib/coneale/stage-maintenance-release.py
+maintenance_timer=/etc/systemd/system/coneale-maintenance.timer
+maintenance_service=/etc/systemd/system/coneale-maintenance.service
+maintenance_was_active=$(systemctl is-active coneale-maintenance.timer || true)
+maintenance_was_enabled=$(systemctl is-enabled coneale-maintenance.timer || true)
+install -d -o root -g root -m 0700 /var/lib/coneale-maintenance /var/lib/coneale-maintenance/releases
+exec 9>/var/lib/coneale-maintenance/executor.lock
+flock -xn 9 || { echo 'An approved maintenance job is executing.' >&2; exit 1; }
 auth=/opt/hermes-auth
 authenv=/etc/hermes-auth/hermes-auth.env
 apienv=/etc/personal-ai/api.env
@@ -46,6 +55,9 @@ api_files=(
 )
 auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
+for f in "$maintenance_exec" "$maintenance_stage" "$maintenance_timer" "$maintenance_service"; do
+ [[ -f "$stage/deployment/oracle/${f##*/}" && ! -L "$stage/deployment/oracle/${f##*/}" ]]
+done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]
  "$node" --check "$stage/deployment/gcp/hermes_auth/src/$f"
@@ -123,7 +135,8 @@ if ! firewall-cmd --zone="$fw_zone" --query-rich-rule="$fw_rule" >/dev/null; the
  firewall-cmd --zone="$fw_zone" --add-rich-rule="$fw_rule" >/dev/null
 fi
 echo "Firewalld permits TCP/18083 only from GCP Tailscale peer 100.86.220.83 in zone $fw_zone."
-paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /var/lib/hermes-auth/same-bot-approvals.json)
+paths=("$authenv" "$apienv" "$approvalfile" "$botfile"
+ /var/lib/hermes-auth/same-bot-approvals.json "$maintenance_exec" "$maintenance_stage" "$maintenance_timer" "$maintenance_service")
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
 for f in "${auth_files[@]}"; do paths+=("$auth/src/$f"); done
 for p in "${paths[@]}"; do
@@ -191,6 +204,9 @@ rollback() {
   trap - ERR INT TERM
   set +e
   echo "Installation failed in phase $phase; restoring files from $backup" >&2
+  if [[ "$maintenance_was_enabled" != enabled ]]; then
+   systemctl disable --now coneale-maintenance.timer >/dev/null 2>&1
+  fi
   for p in "${paths[@]}"; do
    if [[ -f "$backup$p" ]]; then cp -a "$backup$p" "$p"; else rm -f -- "$p"; fi
   done
@@ -198,6 +214,10 @@ rollback() {
    runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli revoke-client --client-id "$client" >/dev/null
   fi
   local restore_ok=1
+  systemctl daemon-reload || restore_ok=0
+  if [[ "$maintenance_was_active" == active ]]; then
+   systemctl start coneale-maintenance.timer || restore_ok=0
+  fi
   for unit in personal-ai-api personal-ai-mcp hermes-auth; do
     systemctl reset-failed "$unit.service" || restore_ok=0
   done
@@ -221,6 +241,7 @@ rollback() {
   exit 1
 }
 trap rollback ERR INT TERM
+if [[ "$maintenance_was_active" == active ]]; then systemctl stop coneale-maintenance.timer; fi
 if [[ ! -f "$botfile" ]]; then
  printf '%s\n' "$bot_token" > "$backup/new-bot-token"
  unset bot_token
@@ -279,6 +300,14 @@ done
 for f in "${auth_files[@]}"; do
  install -o root -g hermes-auth -m 0644 "$stage/deployment/gcp/hermes_auth/src/$f" "$auth/src/$f"
 done
+install -d -o root -g root -m 0755 /usr/local/lib/coneale
+for entry in "$maintenance_exec" "$maintenance_stage"; do
+ install -o root -g root -m 0755 "$stage/deployment/oracle/${entry##*/}" "$entry"
+done
+for unit in "$maintenance_timer" "$maintenance_service"; do
+ install -o root -g root -m 0644 "$stage/deployment/oracle/${unit##*/}" "$unit"
+done
+systemctl daemon-reload
 # Keep unrelated environment settings and permissions; atomically replace just
 # the relevant approval configuration keys.
 python3 - "$authenv" "$apienv" "$chat" <<'PY'
@@ -306,7 +335,7 @@ update(sys.argv[1],{
  "PAI_ROUTINE_APPROVAL_BOT_TOKEN_FILE":"",
  "PAI_SAME_BOT_APPROVALS":"1",
 })
-update(sys.argv[2],{"PAI_OWNER_APPROVAL_URL":"https://relay-gcp.bchbenjamin.in/pi/auth/approvals"})
+update(sys.argv[2],{"PAI_OWNER_APPROVAL_URL":"https://relay-gcp.bchbenjamin.in/pi/auth/approvals", "PAI_TELEGRAM_APPROVALS":"1", "PAI_MAINTENANCE_EXECUTOR":"1"})
 PY
 # Sequential production restarts; no build or test workload on Oracle.
 phase=api-restart
@@ -346,10 +375,13 @@ if [[ "$healthy" != 1 ]]; then
   probe_portal public || true
   false
 fi
+phase=maintenance-timer
+systemctl enable --now coneale-maintenance.timer
+systemctl is-active --quiet coneale-maintenance.timer
 trap - ERR INT TERM
 echo "Installed owner controls release $release. Backup: $backup"
 echo "API, MCP unauthorized rejection, OAuth revision and private/public approval portals verified."
-echo "Review pending tasks: https://relay-gcp.bchbenjamin.in/pi/auth/approvals"
+echo "The Coneale maintenance timer is active. Use the existing Telegram bot to review eligible requests."
 # Core web controls are installed, independent of native gateway integration.
 # The native transport helper has its own rollback and only changes Telegram polling.
 if bash "$stage/deployment/oracle/install-same-bot-transport.sh" "$stage" "$backup"; then

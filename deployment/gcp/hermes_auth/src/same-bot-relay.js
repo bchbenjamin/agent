@@ -30,7 +30,8 @@ const approvalText=(task,status='pending')=>{
   if(status==='completed')return ['🧠 Coneale — Operation Completed','Operation: '+escaped(task.operation),'Status: Successful','Verification: '+escaped(typeof task.verification==='string'&&task.verification.length<=300?task.verification:(task.exit_code===0?'Worker reported completion (exit code 0); no separate health probe was supplied.':'Worker reported completion; no separate health probe was supplied.'))].join('\n');
   if(status==='rejected')return ['🧠 Coneale — Operation Rejected','Operation: '+escaped(task.operation),'Status: Rejected by Owner','The operation was not executed.'].join('\n');
   if(status==='expired')return ['🧠 Coneale — Approval Expired','Operation: '+escaped(task.operation),'Status: Expired','The operation was not approved and was not executed.'].join('\n');
-  return ['🧠 Coneale — Operation Failed','Operation: '+escaped(task.operation),'Status: Failed','The worker did not report successful completion.'].join('\n');
+  return ['🧠 Coneale — Operation Failed','Operation: '+escaped(task.operation),'Status: Failed',
+    typeof task.verification==='string'&&task.verification.length<=300?'Verification: '+escaped(task.verification):'The operation did not report successful completion.'].join('\n');
 };
 
 function callbackMac(key,task,intent,expiry){
@@ -226,9 +227,9 @@ export class SameBotRelay {
       }
       record.status='deciding';await this.persist();
       const intent=parsed.intent==='a'?'approve':'deny';
-      const result=await this.bridge.resolve(task.task_id,intent,taskDigest(task));
+      const result=await this.bridge.resolve(task.task_id,intent,taskDigest(task),{telegram:true});
       const confirmed=result?.task_id===task.task_id&&(intent==='approve'
-        ?result.approved===true&&['queued','running','completed','failed','owner_action_required'].includes(result.status)
+        ?result.approved===true&&['maintenance_queued','queued','running','completed','failed','owner_action_required'].includes(result.status)
         :result.status==='cancelled');
       if(!confirmed)throw new Error('Decision not confirmed');
       if(intent==='deny'){
@@ -246,7 +247,7 @@ export class SameBotRelay {
       if(record?.status==='deciding'){
         try{
           const status=await this.bridge.status(parsed.task);
-          if(status.approved&&['queued','running'].includes(status.status)){
+          if(status.approved&&['maintenance_queued','queued','running'].includes(status.status)){
             record.status='executing';await this.persist();
           }else if(status.status==='expired')record.status='expired';
           else record.status='pending';
@@ -263,7 +264,7 @@ export class SameBotRelay {
         if(record.status==='deciding'){record.status='pending';await this.persist();}
         continue;
       }
-      if(status.status==='queued'||status.status==='running'){
+      if(['maintenance_queued','queued','running'].includes(status.status)){
         const task={task_id:id,operation:status.operation};
         if(record.status!=='executing'){record.status='executing';await this.persist();}
         if(record.displayedStatus!=='executing')await this.edit(task,record,'executing').catch(()=>{});
@@ -271,7 +272,7 @@ export class SameBotRelay {
         const task={task_id:id,operation:status.operation,exit_code:status.exit_code,verification:status.verification};
         if(record.displayedStatus!=='completed')await this.edit(task,record,'completed').catch(()=>{});
       }else if(status.status==='failed'){
-        const task={task_id:id,operation:status.operation};if(record.displayedStatus!=='failed')await this.edit(task,record,'failed').catch(()=>{});
+        const task={task_id:id,operation:status.operation,verification:status.verification};if(record.displayedStatus!=='failed')await this.edit(task,record,'failed').catch(()=>{});
       }else if(status.status==='expired'||status.status==='cancelled'){
         const resultStatus=status.status==='expired'?'expired':'rejected';
         const task={task_id:id,operation:status.operation};if(record.displayedStatus!==resultStatus)await this.edit(task,record,resultStatus).catch(()=>{});

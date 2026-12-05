@@ -36,7 +36,7 @@ export class ApprovalBridge {
     if (!Array.isArray(data.tasks)) throw new Error('Invalid pending list');
     return data.tasks.filter(t=>validTask(t.task_id)&&t.status==='approval_required'&&t.requires_approval===true&&!t.approved);
   }
-  async resolve(id,intent,digest) {
+  async resolve(id,intent,digest,{telegram=false}={}) {
     if (!validTask(id)||!validIntent(intent)||typeof digest!=='string') throw new Error('Invalid approval request');
     const task=(await this.pending()).find(t=>t.task_id===id);
     if (!task||taskDigest(task)!==digest) throw new Error('Task changed or no longer pending');
@@ -44,7 +44,7 @@ export class ApprovalBridge {
     // Decisions come only from a separately authenticated owner portal or the
     // private Telegram callback relay. The requesting agent cannot call this
     // path using its external-brain identity.
-    return this.api('/'+id+'/'+(intent==='approve'?'approve':'cancel'),'POST');
+    return this.api('/'+id+'/'+(intent==='approve'?(telegram?'approve-telegram':'approve'):'cancel'),'POST');
   }
   async status(id) {
     if(!validTask(id))throw new Error('Invalid task');

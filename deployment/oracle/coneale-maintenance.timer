@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll for independently approved Coneale maintenance
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=15s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target
