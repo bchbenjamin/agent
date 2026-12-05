@@ -361,7 +361,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v6 && probe_portal private && probe_portal public; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v7 && probe_portal private && probe_portal public; then
   healthy=1; break
  fi
  sleep 2
@@ -370,7 +370,7 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v6 || true
+  probe_auth_health owner-controls-v7 || true
   probe_portal private || true
   probe_portal public || true
   false
