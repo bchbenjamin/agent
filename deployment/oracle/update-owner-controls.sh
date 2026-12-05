@@ -392,7 +392,15 @@ fi
 if ! systemctl is-active --quiet coneale-maintenance-executor.service; then
  systemctl start coneale-maintenance-executor.service
 fi
-systemctl is-active --quiet coneale-maintenance-executor.service || { echo 'Maintenance executor is not active.' >&2; false; }
+executor_ready=0
+for _ in $(seq 1 20); do
+ executor_state=$(systemctl show -p ActiveState --value coneale-maintenance-executor.service)
+ executor_substate=$(systemctl show -p SubState --value coneale-maintenance-executor.service)
+ if [[ "$executor_state" == active && "$executor_substate" == running ]]; then executor_ready=1; break; fi
+ if [[ "$executor_state" == failed ]]; then break; fi
+ sleep 1
+done
+[[ "$executor_ready" == 1 ]] || { echo 'Maintenance executor did not reach stable active/running state.' >&2; systemctl status coneale-maintenance-executor.service --no-pager >&2 || true; false; }
 systemctl is-enabled --quiet coneale-maintenance-executor.service || { echo 'Maintenance executor is not enabled.' >&2; false; }
 echo "Installed owner controls release $release. Backup: $backup"
 echo "API, MCP unauthorized rejection, OAuth revision and maintenance executor verified."

@@ -11,6 +11,8 @@ Group=root
 EnvironmentFile=/etc/personal-ai/maintenance-executor.env
 Environment=PYTHONPATH=/opt/personal-ai
 Environment=PAI_API_URL=http://127.0.0.1:8000
+StateDirectory=coneale-maintenance
+StateDirectoryMode=0700
 ExecStart=/opt/personal-ai/.venv/bin/python /usr/local/libexec/coneale-maintenance-executor.py
 Restart=on-failure
 RestartSec=15s

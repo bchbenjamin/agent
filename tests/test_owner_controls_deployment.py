@@ -52,4 +52,6 @@ def test_production_maintenance_executor_is_fixed_and_installed_with_rollback_su
     assert "git" in executor and "merge-base" in executor
     assert "requires_approval" in executor and "deploy:execute" in executor
     assert "ProtectSystem=full" in unit and "NoNewPrivileges=yes" in unit
+    assert "StateDirectory=coneale-maintenance" in unit
+    assert 'executor_substate" == running' in installer
     assert "owner_action_required" not in executor
