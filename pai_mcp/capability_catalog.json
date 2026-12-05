@@ -411,6 +411,19 @@
         "ffmpeg/ffprobe (worker probe required)"
       ],
       "doc": "docs/deployment/video-production.md"
+    },
+    {
+      "id": "study-notes",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "native portable study skill; dedicated study_* MCP tools; Pi5 worker",
+      "state": "worker-implementation",
+      "dependencies": [
+        "PyMuPDF 1.26.7 on Pi5",
+        "optional Tesseract",
+        "active configured reasoning model"
+      ],
+      "doc": "docs/deployment/study-notes.md"
     }
   ]
 }

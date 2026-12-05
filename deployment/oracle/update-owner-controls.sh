@@ -83,6 +83,10 @@ api_files=(
  pai_mcp/shared_skills/video-production/UPSTREAM.json
  pai_mcp/shared_skills/video-production/reference/repositories.md
  pai_mcp/shared_skills/video-production/reference/repositories.json
+ pai_mcp/shared_skills/study-notes/SKILL.md
+ pai_mcp/shared_skills/study-notes/UPSTREAM.json
+ pai_mcp/shared_skills/study-notes/reference/notes-prompt.md
+ pai_mcp/shared_skills/study-notes/reference/workflow.md
 )
 executor_file=deployment/oracle/maintenance-executor.py
 executor_unit=deployment/oracle/coneale-maintenance-executor.service
@@ -333,7 +337,7 @@ if [[ "$reuse_approval" == 0 ]]; then
  rm -f "$backup/new-api-token"
 fi
 for f in "${api_files[@]}"; do
- if [[ "$f" == pai_mcp/shared_skills/video-production/* ]]; then
+ if [[ "$f" == pai_mcp/shared_skills/video-production/* || "$f" == pai_mcp/shared_skills/study-notes/* ]]; then
   install -d -o root -g root -m 0755 "$(dirname "$api/$f")"
  fi
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"

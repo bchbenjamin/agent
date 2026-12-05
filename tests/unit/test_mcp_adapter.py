@@ -62,6 +62,17 @@ def test_official_mcp_server_registers_expected_tools():
         "box_health_probe",
         "list_native_conversations",
         "read_native_conversation",
+        "study_list_resources",
+        "study_prepare_sources",
+        "study_inspect_sources",
+        "study_extract_figures",
+        "study_get_generation_packet",
+        "study_submit_section",
+        "study_validate_notes",
+        "study_package_notes",
+        "study_get_job",
+        "study_read_artifact",
+        "study_result",
     }
 
 
