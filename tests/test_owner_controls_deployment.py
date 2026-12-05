@@ -55,3 +55,68 @@ def test_production_maintenance_executor_is_fixed_and_installed_with_rollback_su
     assert "StateDirectory=coneale-maintenance" in unit
     assert 'executor_substate" == running' in installer
     assert "owner_action_required" not in executor
+
+
+def test_executor_passes_the_actual_hashed_archive_to_installer(tmp_path, monkeypatch):
+    import hashlib
+    import runpy
+    import subprocess
+
+    source = tmp_path / "fixture"
+    source.mkdir()
+    installer = source / "deployment/oracle/update-owner-controls.sh"
+    installer.parent.mkdir(parents=True)
+    installer.write_text("#!/bin/bash\nexit 0\n")
+
+    def git(*args):
+        return subprocess.check_output(("git", "-C", str(source), *args), text=True).strip()
+
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qm", "reviewed fixture")
+    sha = git("rev-parse", "HEAD")
+
+    module = runpy.run_path(str(ROOT / "deployment/oracle/maintenance-executor.py"))
+    execute = module["execute"]
+    env = execute.__globals__
+    monkeypatch.setitem(env, "REPO", source.as_uri())
+    monkeypatch.setitem(env, "STAGE_ROOT", tmp_path / "staging")
+    monkeypatch.setitem(env, "require_protected_staging", lambda path: path.mkdir(mode=0o700))
+    monkeypatch.setitem(env, "audit", lambda *args: None)
+
+    class Store:
+        @staticmethod
+        def finish_task(task_id, result, *, error=None):
+            assert error is None
+            assert result["returncode"] == 0
+            return True
+
+    monkeypatch.setitem(env, "get_store", Store)
+    real_run = subprocess.run
+
+    def run(args, **kwargs):
+        if args[0] == "bash":
+            settings = kwargs["env"]
+            checkout = Path(args[2])
+            archive = Path(settings["CONEALE_APPROVED_ARCHIVE_PATH"])
+            assert archive == checkout.parent / "release.tar"
+            assert hashlib.sha256(archive.read_bytes()).hexdigest() == settings["CONEALE_APPROVED_ARCHIVE_SHA256"]
+            assert (checkout / "RELEASE").read_text().strip() == sha
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[0] == "curl":
+            return subprocess.CompletedProcess(args, 0, '{"status":"ok"}', "")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    execute({
+        "task_id": "task_" + "1" * 24,
+        "target_node": "oracle",
+        "operation": "owner_maintenance",
+        "status": "running",
+        "approved": True,
+        "requires_approval": True,
+        "required_scope": "deploy:execute",
+        "claimed_at": "now",
+        "payload": {"action": "deploy_hermes_control_plane", "release": sha},
+    })

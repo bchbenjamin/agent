@@ -15,6 +15,7 @@ import os
 import pathlib
 import posixpath
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -88,12 +89,17 @@ def run_checked(argv: list[str], *, timeout: int, cwd: pathlib.Path | None = Non
     return result.stdout.strip()
 
 
-def stage_release(release: str) -> tuple[pathlib.Path, str]:
+def require_protected_staging(path: pathlib.Path) -> None:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise RuntimeError("Maintenance staging directory permissions are unsafe")
+
+
+def stage_release(release: str) -> tuple[pathlib.Path, pathlib.Path, str]:
     if len(release) != 40 or any(ch not in "0123456789abcdef" for ch in release):
         raise ValueError("Approved release is not a full lowercase Git SHA")
-    STAGE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if STAGE_ROOT.is_symlink() or STAGE_ROOT.stat().st_uid != 0 or STAGE_ROOT.stat().st_mode & 0o077:
-        raise RuntimeError("Maintenance staging directory permissions are unsafe")
+    require_protected_staging(STAGE_ROOT)
     stage = pathlib.Path(tempfile.mkdtemp(prefix="release-", dir=STAGE_ROOT))
     repo = stage / "repo"
     repo.mkdir(mode=0o700)
@@ -133,7 +139,7 @@ def stage_release(release: str) -> tuple[pathlib.Path, str]:
     (checkout / "SOURCE_ARCHIVE_SHA256").write_text(digest + "\n", encoding="ascii")
     if not (checkout / ALLOWED_DEPLOY_SCRIPT).is_file():
         raise RuntimeError("Approved release is missing the fixed deployment installer")
-    return checkout, digest
+    return checkout, archive_path, digest
 
 
 def execute(task: dict[str, Any]) -> None:
@@ -150,7 +156,7 @@ def execute(task: dict[str, Any]) -> None:
         ):
             raise RuntimeError("Maintenance task is not in the approved running state")
         release = payload["release"]
-        stage, archive_sha256 = stage_release(release)
+        stage, archive_path, archive_sha256 = stage_release(release)
         installer = stage / ALLOWED_DEPLOY_SCRIPT
         # The installer independently verifies the running approved task,
         # exact payload and SHA before making changes. No SHA prompt or shell
@@ -164,7 +170,7 @@ def execute(task: dict[str, Any]) -> None:
                 "LANG": "C.UTF-8", "CONEALE_APPROVED_TASK_ID": task_id,
                 "CONEALE_APPROVED_RELEASE": release,
                 "CONEALE_APPROVED_ARCHIVE_SHA256": archive_sha256,
-                "CONEALE_APPROVED_ARCHIVE_PATH": str(stage / "release.tar"),
+                "CONEALE_APPROVED_ARCHIVE_PATH": str(archive_path),
             },
         )
         if result.returncode != 0:

@@ -1,8 +1,7 @@
 [Unit]
 Description=Coneale owner-approved production maintenance executor
 After=network-online.target personal-ai-api.service
-Wants=network-online.target
-Requires=personal-ai-api.service
+Wants=network-online.target personal-ai-api.service
 
 [Service]
 Type=simple
