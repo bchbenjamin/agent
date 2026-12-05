@@ -14,6 +14,8 @@ def validate_request(target, payload):
     return payload
 
 def owner_message(task):
-    return ("Telegram approval authorizes only the exact reviewed Coneale control-plane release. "
-            "The constrained Oracle deployment executor verifies the task and release, backs up "
-            "current files, runs health checks, and rolls back on failure.")
+    return ("This legacy owner_action_required request cannot be executed or approved in place. "
+            "Submit a fresh request for the exact reviewed Coneale control-plane release. "
+            "The current Telegram approval bridge can authorize that request with one button; "
+            "the constrained Oracle executor verifies the release, backs up current files, "
+            "runs health checks, and rolls back on failure.")
