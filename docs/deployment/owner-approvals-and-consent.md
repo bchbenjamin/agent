@@ -1,5 +1,14 @@
 # Owner approvals and individual OAuth permissions
 
+> **Current production approval path (owner-controls-v7):** Task decisions are
+> made only with Approve/Reject buttons on the existing private Telegram bot.
+> No TOTP, browser decision page, second confirmation, or owner re-entry of a
+> release SHA is part of an approved task. The Oracle maintenance executor
+> claims only the exact fresh approved deployment request, validates the full
+> reviewed main commit and archive digest, backs up changed files, checks
+> health, and rolls back on failure. Earlier portal sections below are
+> historical and must not be used as current instructions.
+
 The owner chooses each requested scope at consent. Optional permissions and
 ChatGPT implicit renewal are unchecked by default; OpenID identity is mandatory
 only if requested. Server-side validation rejects tampered scope selections and
@@ -15,15 +24,26 @@ Terminal execution is a broad permission, not a read-only file sandbox.
 
 An external client never receives tasks:approve or nodes:admin. Its exact
 owner-trusted client policy remains independent of the OAuth checklist. The
-currently prepared v6 approval relay uses the existing Hermes bot and sole
-native poller. It sends a single inline Approve/Reject message per task and
-edits that same message as the decision and execution progress change. It does
-not launch a second Telegram poller or give callback credentials to an agent.
+deployed v7 approval relay uses the existing Telegram bot and sole native
+poller. It sends a single inline Approve/Reject message per task and edits that
+same message as the decision and execution progress change. It does not launch
+a second Telegram poller or give callback credentials to an agent.
 See “Single-click same-bot approvals” below for callback integrity, restart,
-delivery and rollout details. The owner portal remains available as a separate
-authenticated recovery interface.
+delivery details. There is no browser decision fallback.
 
-## Oracle production rollout (local owner administrator)
+## Historical Oracle portal rollout (v1–v6; superseded)
+
+The numbered portal-install instructions formerly in this section were for
+older releases and are no longer current. Do not configure
+`PAI_OWNER_APPROVAL_URL`, create a second bot, provision a new owner identity,
+or send the owner to a browser approval page. For a reviewed current release,
+submit the bounded `owner_maintenance` task through authenticated MCP and use
+the existing Telegram approval message. The installed executor handles the
+exact approved release. A one-time local administrator bootstrap installed
+v7; later deployments do not require administrator SHA re-entry. The former
+instructions follow as historical audit context only.
+
+### Superseded v1–v6 procedure
 
 Use tested artifacts from the merged release. Preserve the existing Oracle
 service definitions, database, OAuth keys, credentials, and current issuer.
@@ -95,20 +115,18 @@ was a separate connectivity blocker. The install now fixes the durable route
 and narrowly permits the Oracle issuer upstream.
 
 
-## Owner maintenance requests
+## Current owner maintenance requests
 
 Use the MCP operation owner_maintenance, target oracle, with exactly
 {"action":"deploy_hermes_control_plane","release":"<full reviewed Git commit SHA>"}.
-Requires deploy:execute. The separate owner portal reviews the exact release,
-even when no execution worker is online. The ordinary task runner never claims
-these requests, even after approval. An approved maintenance request has status
-owner_action_required, not completed: the owner executes the release through the
-local administrator installer. No remote raw privilege escalation or
-self-approval is introduced. The owner can cancel an approved but unperformed
-maintenance request. Ordinary approval-required worker requests still execute
-through the existing queue after the owner approves.
+Requires deploy:execute. Exactly one Telegram approval authorizes the exact
+release. After the callback, the maintenance executor changes the task through
+queued, running, and completed or failed, then edits the original Telegram
+message with its outcome. The ordinary node task runner never claims these
+requests. Requesters cannot approve their own work; no raw command or arbitrary
+installer is accepted. Legacy `owner_action_required` tasks remain inert.
 
-## Bootstrap installer
+## Historical bootstrap installer notes (superseded)
 
 The reviewed release includes deployment/oracle/update-owner-controls.sh.
 Build the source archive on an authorized worker from the reviewed Git commit,
@@ -133,7 +151,7 @@ not an executable route accessible to an OAuth application.
 Actual notifications and OAuth grants require the acceptance steps above.
 
 
-## Browser form and inspection reliability
+## Historical browser form and inspection reliability (superseded)
 
 The owner pages send a strict-origin referrer policy rather than no-referrer:
 native same-origin form submissions must carry the actual HTTPS Origin.
@@ -157,7 +175,7 @@ owner-controls-v3. Owner-local installation and a real browser approval are
 still necessary acceptance gates.
 
 
-## Tiered owner approval (v4)
+## Historical tiered owner approval (v4; superseded)
 
 Routine approvals use a separate, signed, secure, eight-hour browser session.
 An existing authenticated session is sufficient for an explicit POST decision.
@@ -194,7 +212,7 @@ claiming production Telegram direct approval is operational.
 If dedicated-bot validation fails, the installer reports the failed check (credential, bot identity, webhook, or owner private chat) without printing any credential. It does not install an invalid new credential and disables direct callbacks while completing the web approval upgrade. An existing credential file is preserved for owner review. The original Telegram review links remain available. Only a successfully verified dedicated bot is enabled. Re-run the owner-local installer with the correct dedicated credential after starting its private chat; no production service needs to be reinstalled merely to diagnose a bot token.
 
 
-## Single-click same-bot approvals (v6, supersedes previous approval behavior)
+## Single-click same-bot approvals (v6 design, retained by v7)
 
 No new Telegram bot or token is required. The existing native gateway remains
 the sole polling client. Its Telegram `getUpdates` transport is routed through

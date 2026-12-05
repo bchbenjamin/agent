@@ -1,9 +1,53 @@
 # Deployment inventory and known limits
 
 Repository: https://github.com/bchbenjamin/coneale-infrastructure
-Updated 2026-12-04. Older dated notes below are historical checkpoints. The
-live verification section is the current source of truth; reboot acceptance
-and the full consolidation remain outstanding.
+Updated 2026-12-05 00:41 UTC. Older dated notes below are historical
+checkpoints. The live verification section below is the current source of
+truth.
+
+## Live verification — 2026-12-05
+
+- Oracle `hermes-network-vnic` is reachable from the Pi over Tailscale. The
+  Personal AI API, MCP, OAuth service, and Telegram relay are active. OAuth
+  reports `owner-controls-v7`; the public MCP returns HTTP 401 when called
+  without authorization. The root-owned maintenance executor is enabled and
+  running after a protected state directory was provisioned.
+- The v7 Telegram approval path was exercised: a private owner callback was
+  accepted once, the original message advanced, and duplicate callback replay
+  was rejected. An exact approved maintenance request then failed safely
+  before any deployment file changes because its submitted SHA was mistyped;
+  that same Telegram message now displays failure. A corrected request for
+  main commit `1cb4804e853f5e7dc19750bf565f284463b1f796` is pending its one
+  owner Telegram approval. No authenticator or browser approval step is used.
+- The MCP server running from `/opt/personal-ai` registers 24 tools, including
+  desktop, screenshot, browser, file and skill tools. The connected
+  ChatGPT/Codex wrapper still exposes 13 cached methods. Through the existing
+  external MCP wrapper, a Pi screenshot was returned as image content, a test
+  calculator was launched and discovered in the Labwc window list, a mouse
+  click and a keyboard digit were dispatched, and screenshots verified the
+  calculator value changed. The test calculator was closed. The authenticated
+  Cloudflare browser session and Cloudflare dashboard were not verified.
+- The existing `pi5` worker is online and completed the MCP desktop tasks.
+  Oracle reports approximately 945 MiB usable RAM, 357 MiB available, 614 MiB
+  swap used, and 14 GiB disk free (sampled immediately after the v7 rollout).
+- Oracle's Beeper integration still reports unconfigured. Controller-to-Beeper
+  private TCP connectivity exists, but the controller SSH key is not
+  authorized on Beeper. Nodaroo also rejects the controller key. Beeper
+  Tailscale has not been removed, and no Beeper or Nodaroo production service
+  changes were made.
+- The two control-plane databases remain divergent; neither was merged. The
+  existing verification backups and session data remain untouched. Coneale
+  Tasks is not deployed. No DNS or Cloudflare Pages changes were made; the
+  connected browser did not provide a verified Cloudflare dashboard session.
+
+### Current owner action
+
+Press **Approve** on the single Telegram message for task
+`task_bec415dd38567e92bb1738c3` to install the exact reviewed maintenance
+executor fix. It will update API/MCP/OAuth source from the stated main commit,
+preserve credentials and databases, run health checks, and roll back on
+failure. This task expires 15 minutes after creation; no SHA re-entry or
+authenticator code is required.
 
 ## Live verification — 2026-12-04
 
